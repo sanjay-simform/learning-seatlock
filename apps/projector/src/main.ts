@@ -14,6 +14,11 @@ async function bootstrap() {
       client: { brokers },
       consumer: { groupId: consumerGroup('projector', 'seatmap') },
       subscribe: { fromBeginning: true },
+      // Nest's default parser calls .toString() on every message value unless
+      // told to keep binary -- silently mangling our protobuf-encoded envelope
+      // bytes. Found by actually running this: a real DataView/ArrayBuffer
+      // error at decode time, not a typecheck.
+      parser: { keepBinary: true },
     },
   });
 

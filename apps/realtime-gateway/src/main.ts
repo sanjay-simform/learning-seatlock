@@ -16,6 +16,9 @@ async function bootstrap() {
       client: { brokers },
       consumer: { groupId: consumerGroup('realtime-gateway', 'seatmap') },
       subscribe: { fromBeginning: true },
+      // See apps/projector/src/main.ts -- without this, Nest's parser
+      // .toString()s our protobuf bytes before we ever see them.
+      parser: { keepBinary: true },
     },
   });
 

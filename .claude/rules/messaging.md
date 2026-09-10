@@ -34,6 +34,33 @@ uuidv7 so ids sort by time — makes log tracing readable without a timestamp jo
 Kafka headers mirror `eventId` / `correlationId` / `causationId` as strings so a consumer can
 route and log without deserializing the payload.
 
+## Gotchas found by actually running this (not caught by typecheck)
+
+- **Nest's Kafka transport `.toString()`s every message value by default** (its
+  `KafkaParser`, unless the first byte is `0x00`). Any consumer using
+  `@EventPattern`/`@MessagePattern` over our protobuf envelopes MUST pass
+  `options.parser = { keepBinary: true }` in `connectMicroservice(...)` — see
+  `apps/projector/src/main.ts`. Without it you get a `DataView`/`ArrayBuffer`
+  error at decode time, not a type error.
+- **`@confluentinc/kafka-javascript` breaks under webpack** two ways: (1) its
+  named CJS exports aren't statically analyzable (object-spread
+  `module.exports`), so use `libs/messaging/src/lib/confluent-kafka.ts`'s
+  default-import shim, never `import { X } from '@confluentinc/kafka-javascript'`
+  directly; (2) even with that fixed, Nx's default webpack `externalDependencies:
+  'all'` node-externals scan still misses this package's pnpm symlink layout and
+  bundles it anyway, which breaks its native `.node` binding's runtime path
+  resolution — every app needs an explicit `externals` entry in its
+  `webpack.config.js` (see `apps/seat-writer/webpack.config.js`).
+- **TypeORM + webpack**: TypeORM loads its DB driver via a runtime string
+  (`PlatformTools.load(type)`), which webpack can't statically bundle. Both
+  `typeorm` and its driver package (`pg`) must be explicit webpack externals
+  too (see `apps/projector/webpack.config.js`).
+- **Pin `@nestjs/microservices`/`@nestjs/websockets`/`@nestjs/platform-socket.io`
+  to the exact same major.minor.patch as `@nestjs/core`/`@nestjs/common`** —
+  `pnpm add` will happily install a newer major (v12) alongside an older
+  `@nestjs/core` (v11), and it fails at runtime (`Cannot find module
+  '.../@nestjs/common/internal'`) with no typecheck error.
+
 ## Consumer rules
 
 - **Manual offset commit only** in `seat-writer` (commit after state mutation + event append).

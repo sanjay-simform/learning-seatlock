@@ -16,6 +16,8 @@ context (ripwire first — project hard rule)
 
 repo
   check                  lint + typecheck + unit tests on affected projects
+  lag [group]            per-partition + total consumer-group lag on seatlock.events.v1
+                          (default group: seatlock.projector.seatmap)
   help                   this
 
 Phase 1 adds: up, down, trace, logs, topics, replay.
@@ -64,6 +66,9 @@ case "$cmd" in
   check)
     [[ -f package.json ]] || { echo "workspace not scaffolded yet (Phase 1)" >&2; exit 1; }
     pnpm nx affected -t lint typecheck test
+    ;;
+  lag)
+    pnpm exec tsx tools/scripts/src/lag.ts "$@"
     ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;

@@ -7,6 +7,15 @@ import { HoldSeatsSchema, SeedPerformanceSchema, type Envelope } from '@seatlock
 import type { Command } from '@seatlock/domain';
 import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
 
+/** The idempotency_key carried on a HoldSeats envelope, or undefined for any
+ *  other command type (SeedPerformance has none -- decide() already rejects a
+ *  re-seed deterministically, no dedupe needed there). */
+export function idempotencyKeyForHoldSeats(envelope: Envelope): string | undefined {
+  if (envelope.type !== HoldSeatsSchema.typeName) return undefined;
+  const msg = unpackPayload(envelope, HoldSeatsSchema);
+  return msg.idempotencyKey;
+}
+
 export function encodeCommand(command: Command, meta: EnvelopeMeta): PackedEnvelope {
   switch (command.type) {
     case 'SeedPerformance':
@@ -26,7 +35,7 @@ export function encodeCommand(command: Command, meta: EnvelopeMeta): PackedEnvel
           performanceId: command.performanceId,
           seatIds: [...command.seatIds],
           holdId: command.holdId,
-          idempotencyKey: command.holdId, // Phase 1: no dedicated key yet, see roadmap Phase 2
+          idempotencyKey: command.holdId,
           requestedAtMs: BigInt(command.requestedAtMs),
         }),
         meta,

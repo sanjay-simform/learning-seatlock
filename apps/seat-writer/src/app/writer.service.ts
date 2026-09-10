@@ -2,10 +2,10 @@
 // .claude/rules/event-sourcing.md#single-writer-lifecycle before touching this —
 // the concurrency-auditor agent checks changes here specifically.
 //
-// Phase 1: no snapshots. Every partition assignment fully replays events.v1 for
-// that partition from offset 0. Phase 2 adds a compacted snapshot topic to
-// shorten this; feeling the replay cost here is the point of doing it this way
-// first.
+// Phase 2: partition assignment restores from the latest snapshot (if any) and
+// replays events.v1 from snapshot.offset + 1, instead of always from 0. A
+// snapshot (seats + idempotency-key LRU) is written every SNAPSHOT_INTERVAL
+// commands and on partition revoke -- see snapshot-store.ts.
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { apply, decide, initialSeatMapState, type SeatMapState } from '@seatlock/domain';
@@ -19,8 +19,13 @@ import {
   unpackEnvelope,
   type Message,
 } from '@seatlock/messaging';
-import { decodeCommand, decodeEvent, encodeEvent, keyForEvent } from '@seatlock/seat-map-codec';
+import { decodeCommand, decodeEvent, encodeEvent, idempotencyKeyForHoldSeats, keyForEvent } from '@seatlock/seat-map-codec';
 import { createLogger, runWithCorrelation } from '@seatlock/logging';
+import { IdempotencyCache } from './idempotency-cache.js';
+import { newIdempotencyCache, readSnapshot, writeSnapshot } from './snapshot-store.js';
+
+const SNAPSHOT_INTERVAL = 500;
+const IDEMPOTENCY_CACHE_CAPACITY = 10_000;
 
 @Injectable()
 export class WriterService implements OnModuleInit, OnModuleDestroy {
@@ -29,6 +34,9 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
   private readonly brokers = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
 
   private readonly partitionState = new Map<number, SeatMapState>();
+  private readonly idempotencyCaches = new Map<number, IdempotencyCache>();
+  private readonly lastEventOffset = new Map<number, number>();
+  private readonly commandsSinceSnapshot = new Map<number, number>();
   private readonly readyPartitions = new Set<number>();
   private readonly producer = new KafkaProducer({ 'bootstrap.servers': this.brokers });
   private consumer?: PartitionedCommandConsumer;
@@ -42,12 +50,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
       topic: COMMANDS_TOPIC,
       restorePartition: (partition) => this.restorePartition(partition),
       onMessage: (message) => this.handleCommand(message),
-      onPartitionsRevoked: (partitions) => {
-        for (const partition of partitions) {
-          this.readyPartitions.delete(partition);
-          this.partitionState.delete(partition);
-        }
-      },
+      onPartitionsRevoked: (partitions) => this.onPartitionsRevoked(partitions),
     });
     await this.consumer.start();
     this.nestLog.log(`started, brokers=${this.brokers}`);
@@ -67,14 +70,16 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async restorePartition(partition: number): Promise<void> {
-    let state = initialSeatMapState;
+    const snapshot = await readSnapshot(this.brokers, partition);
+    let state: SeatMapState = snapshot.state;
     let eventsReplayed = 0;
+    const fromOffset = snapshot.offset >= 0 ? snapshot.offset + 1 : 0;
 
     await replayPartitionToEnd({
       brokers: this.brokers,
       topic: EVENTS_TOPIC,
       partition,
-      fromOffset: 0,
+      fromOffset,
       onMessage: (message: Message) => {
         if (!message.value) return;
         const envelope = unpackEnvelope(message.value);
@@ -82,12 +87,38 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         if (!event) return; // unrecognized type -- forward-compatible, just skip
         state = apply(state, event);
         eventsReplayed++;
+        this.lastEventOffset.set(partition, message.offset);
       },
     });
 
     this.partitionState.set(partition, state);
+    this.idempotencyCaches.set(partition, newIdempotencyCache(IDEMPOTENCY_CACHE_CAPACITY, snapshot.idempotencyKeys));
+    this.commandsSinceSnapshot.set(partition, 0);
     this.readyPartitions.add(partition);
-    this.log.info({ partition, eventsReplayed }, 'partition restored');
+    this.log.info(
+      { partition, eventsReplayed, restoredFromSnapshot: snapshot.offset >= 0 },
+      'partition restored',
+    );
+  }
+
+  private async onPartitionsRevoked(partitions: readonly number[]): Promise<void> {
+    for (const partition of partitions) {
+      await this.snapshotPartition(partition);
+      this.readyPartitions.delete(partition);
+      this.partitionState.delete(partition);
+      this.idempotencyCaches.delete(partition);
+      this.lastEventOffset.delete(partition);
+      this.commandsSinceSnapshot.delete(partition);
+    }
+  }
+
+  private async snapshotPartition(partition: number): Promise<void> {
+    const state = this.partitionState.get(partition);
+    const cache = this.idempotencyCaches.get(partition);
+    const offset = this.lastEventOffset.get(partition);
+    if (state === undefined || cache === undefined || offset === undefined) return; // never processed a command yet
+    await writeSnapshot({ producer: this.producer, partition, state, offset, idempotencyKeys: cache.serialize() });
+    this.log.info({ partition, offset }, 'snapshot written');
   }
 
   private async handleCommand(message: Message): Promise<void> {
@@ -99,20 +130,30 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const partition = message.partition;
+    const idempotencyKey = idempotencyKeyForHoldSeats(envelope);
+    const cache = this.idempotencyCaches.get(partition);
+
+    if (idempotencyKey && cache?.has(idempotencyKey)) {
+      this.log.info({ commandType: envelope.type, idempotencyKey, partition }, 'duplicate idempotency key, skipping');
+      return;
+    }
+
     await runWithCorrelation(
       { correlationId: envelope.correlationId, causationId: envelope.eventId },
       async () => {
-        const partition = message.partition;
         const state = this.partitionState.get(partition) ?? initialSeatMapState;
         const events = decide(state, command);
 
+        let lastOffset = this.lastEventOffset.get(partition) ?? -1;
         for (const event of events) {
           const packed = encodeEvent(event, {
             correlationId: envelope.correlationId,
             causationId: envelope.eventId,
           });
-          await this.producer.send(EVENTS_TOPIC, keyForEvent(event), packed, partition);
+          lastOffset = await this.producer.send(EVENTS_TOPIC, keyForEvent(event), packed, partition);
         }
+        this.lastEventOffset.set(partition, lastOffset);
 
         // Mutate local state only after every event is durably produced. A crash
         // between produce and here leaves state unmutated and the offset
@@ -120,6 +161,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         // the same prior state. See the concurrency-auditor's "offset committed
         // before effect" check.
         this.partitionState.set(partition, events.reduce(apply, state));
+        if (idempotencyKey) cache?.record(idempotencyKey);
 
         this.log.info(
           { commandType: envelope.type, eventTypes: events.map((e) => e.type), partition },
@@ -127,5 +169,12 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         );
       },
     );
+
+    const processed = (this.commandsSinceSnapshot.get(partition) ?? 0) + 1;
+    this.commandsSinceSnapshot.set(partition, processed);
+    if (processed >= SNAPSHOT_INTERVAL) {
+      this.commandsSinceSnapshot.set(partition, 0);
+      await this.snapshotPartition(partition);
+    }
   }
 }

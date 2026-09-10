@@ -1,12 +1,14 @@
 packages:
   - 'apps/*'
   - 'libs/*'
+  - 'tools/scripts'
 
 allowBuilds:
   '@bufbuild/buf': true
   '@confluentinc/kafka-javascript': true
   '@nestjs/core': false
   '@parcel/watcher': true
+  '@scarf/scarf': false # telemetry-ping install script, no functional purpose -- denied
   '@swc/core': true
   esbuild: true
   sharp: true

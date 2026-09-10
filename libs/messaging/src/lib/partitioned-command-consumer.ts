@@ -15,15 +15,15 @@
 // until state is ready. Committing only after onMessage succeeds is what keeps
 // "offset committed before effect" from happening — see the concurrency-auditor.
 
-import {
-  KafkaConsumer,
-  CODES,
-  type Assignment,
-  type ConsumerGlobalConfig,
-  type ConsumerTopicConfig,
-  type LibrdKafkaError,
-  type Message,
+import type {
+  Assignment,
+  ConsumerGlobalConfig,
+  ConsumerTopicConfig,
+  KafkaConsumer as KafkaConsumerType,
+  LibrdKafkaError,
+  Message,
 } from '@confluentinc/kafka-javascript';
+import { CODES, KafkaConsumer } from './confluent-kafka.js';
 
 export interface PartitionedCommandConsumerOptions {
   readonly brokers: string;
@@ -40,7 +40,7 @@ export interface PartitionedCommandConsumerOptions {
 }
 
 export class PartitionedCommandConsumer {
-  private readonly consumer: KafkaConsumer;
+  private readonly consumer: KafkaConsumerType;
 
   constructor(private readonly options: PartitionedCommandConsumerOptions) {
     const topicConfig: ConsumerTopicConfig = { 'auto.offset.reset': 'earliest' };
@@ -62,7 +62,7 @@ export class PartitionedCommandConsumer {
     });
 
     this.consumer.subscribe([this.options.topic]);
-    this.consumer.on('data', (message) => {
+    this.consumer.on('data', (message: Message) => {
       void this.handle(message);
     });
     this.consumer.consume();

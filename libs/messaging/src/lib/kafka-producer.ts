@@ -2,11 +2,12 @@
 // The only place this project imports the raw client for producing — see
 // .claude/rules/architecture.md#invariants (rule 5).
 
-import { HighLevelProducer, type ProducerGlobalConfig } from '@confluentinc/kafka-javascript';
+import type { HighLevelProducer as HighLevelProducerType, ProducerGlobalConfig } from '@confluentinc/kafka-javascript';
+import { HighLevelProducer } from './confluent-kafka.js';
 import type { PackedEnvelope } from './envelope.js';
 
 export class KafkaProducer {
-  private readonly producer: HighLevelProducer;
+  private readonly producer: HighLevelProducerType;
 
   constructor(config: ProducerGlobalConfig) {
     this.producer = new HighLevelProducer(config);

@@ -1,0 +1,16 @@
+{
+  "name": "@seatlock/scripts",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "nx": {
+    "tags": ["type:app"]
+  },
+  "dependencies": {
+    "@seatlock/contracts": "workspace:*",
+    "@seatlock/domain": "workspace:*",
+    "@seatlock/logging": "workspace:*",
+    "@seatlock/messaging": "workspace:*",
+    "@seatlock/seat-map-codec": "workspace:*"
+  }
+}

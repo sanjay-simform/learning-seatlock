@@ -7,8 +7,9 @@
 // Uses a manually-assigned KafkaConsumer (no consumer-group coordination) so it
 // never competes with the writer's own group for partitions.
 
-import { KafkaConsumer, type ConsumerGlobalConfig, type Message } from '@confluentinc/kafka-javascript';
+import type { ConsumerGlobalConfig, Message } from '@confluentinc/kafka-javascript';
 import { randomUUID } from 'node:crypto';
+import { KafkaConsumer } from './confluent-kafka.js';
 
 export interface ReplayPartitionOptions {
   readonly brokers: string;

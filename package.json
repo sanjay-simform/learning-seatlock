@@ -49,6 +49,7 @@
     "nx": "23.2.0",
     "prettier": "^3.8.1",
     "tslib": "^2.3.0",
+    "tsx": "^4.23.13",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.58.0",
     "vite": "^8.0.0",

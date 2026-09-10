@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { seatKey, type SeatMapState } from '@seatlock/domain';
-import { KafkaProducer, replayPartitionToEnd, EVENTS_TOPIC, unpackEnvelope } from '@seatlock/messaging';
+import { KafkaProducer, replayPartitionToEnd, EVENTS_TOPIC, unpackEnvelope, packEnvelope } from '@seatlock/messaging';
+import { SeedPerformanceSchema } from '@seatlock/contracts';
+import { create } from '@bufbuild/protobuf';
 import { readSnapshot, writeSnapshot } from '../src/app/snapshot-store.js';
 import { brokers, testRunId } from './test-helpers.js';
 
@@ -42,7 +44,15 @@ describe('replay resumes from snapshot offset (live Kafka)', () => {
     try {
       // Produce a marker event, capture its offset, then replay strictly after it.
       const meta = { correlationId: 'c', causationId: 'c' };
-      const packed = { bytes: new Uint8Array([1]), eventId: 'e', headers: {} };
+      const packed = packEnvelope(
+        SeedPerformanceSchema,
+        create(SeedPerformanceSchema, {
+          performanceId: `${testRunId()}-marker`,
+          seats: [],
+          requestedAtMs: BigInt(Date.now()),
+        }),
+        meta,
+      );
       const firstOffset = await producer.send(EVENTS_TOPIC, `${testRunId()}-marker`, packed, partition);
 
       let seenFirst = false;

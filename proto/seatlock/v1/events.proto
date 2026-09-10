@@ -2,9 +2,26 @@ syntax = "proto3";
 
 package seatlock.v1;
 
+import "seatlock/v1/catalog.proto";
+
 // Events are past-tense facts and are never rejected. Published to seatlock.events.v1,
 // keyed by performance_id. Consumed by projector (read models) and realtime-gateway
 // (socket fan-out). See .claude/rules/event-sourcing.md#naming.
+
+// A performance's seat catalog was established. The first event in every
+// performance's stream; seat_writer's initial state for a performance is empty
+// until this has been applied.
+message PerformanceSeeded {
+  string performance_id = 1;
+  repeated SeatDef seats = 2;
+}
+
+// SeedPerformance was refused — the only cause today is re-seeding a performance
+// that already has seats. Internal/operational, not shown to buyers.
+message PerformanceSeedRejected {
+  string performance_id = 1;
+  RejectionReason reason = 2;
+}
 
 // A hold succeeded: the seats are now unavailable to anyone else until confirmed or expired.
 message SeatsHeld {
@@ -19,6 +36,7 @@ enum RejectionReason {
   REJECTION_REASON_UNSPECIFIED = 0;
   REJECTION_REASON_SEAT_NOT_AVAILABLE = 1;
   REJECTION_REASON_SEAT_UNKNOWN = 2;
+  REJECTION_REASON_PERFORMANCE_ALREADY_SEEDED = 3;
 }
 
 message SeatsHeldRejected {

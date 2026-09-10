@@ -4,13 +4,66 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { SeatDef } from "./catalog_pb";
+import { file_seatlock_v1_catalog } from "./catalog_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file seatlock/v1/events.proto.
  */
 export const file_seatlock_v1_events: GenFile = /*@__PURE__*/
-  fileDesc("ChhzZWF0bG9jay92MS9ldmVudHMucHJvdG8SC3NlYXRsb2NrLnYxIloKCVNlYXRzSGVsZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCRIPCgdob2xkX2lkGAMgASgJEhIKCmhlbGRfYXRfbXMYBCABKAMifAoRU2VhdHNIZWxkUmVqZWN0ZWQSFgoOcGVyZm9ybWFuY2VfaWQYASABKAkSEAoIc2VhdF9pZHMYAiADKAkSDwoHaG9sZF9pZBgDIAEoCRIsCgZyZWFzb24YBCABKA4yHC5zZWF0bG9jay52MS5SZWplY3Rpb25SZWFzb24qfwoPUmVqZWN0aW9uUmVhc29uEiAKHFJFSkVDVElPTl9SRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUpFQ1RJT05fUkVBU09OX1NFQVRfTk9UX0FWQUlMQUJMRRABEiEKHVJFSkVDVElPTl9SRUFTT05fU0VBVF9VTktOT1dOEAJiBnByb3RvMw");
+  fileDesc("ChhzZWF0bG9jay92MS9ldmVudHMucHJvdG8SC3NlYXRsb2NrLnYxIlAKEVBlcmZvcm1hbmNlU2VlZGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZiJfChdQZXJmb3JtYW5jZVNlZWRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIsCgZyZWFzb24YAiABKA4yHC5zZWF0bG9jay52MS5SZWplY3Rpb25SZWFzb24iWgoJU2VhdHNIZWxkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSEgoKaGVsZF9hdF9tcxgEIAEoAyJ8ChFTZWF0c0hlbGRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCRIPCgdob2xkX2lkGAMgASgJEiwKBnJlYXNvbhgEIAEoDjIcLnNlYXRsb2NrLnYxLlJlamVjdGlvblJlYXNvbiqwAQoPUmVqZWN0aW9uUmVhc29uEiAKHFJFSkVDVElPTl9SRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUpFQ1RJT05fUkVBU09OX1NFQVRfTk9UX0FWQUlMQUJMRRABEiEKHVJFSkVDVElPTl9SRUFTT05fU0VBVF9VTktOT1dOEAISLworUkVKRUNUSU9OX1JFQVNPTl9QRVJGT1JNQU5DRV9BTFJFQURZX1NFRURFRBADYgZwcm90bzM", [file_seatlock_v1_catalog]);
+
+/**
+ * A performance's seat catalog was established. The first event in every
+ * performance's stream; seat_writer's initial state for a performance is empty
+ * until this has been applied.
+ *
+ * @generated from message seatlock.v1.PerformanceSeeded
+ */
+export type PerformanceSeeded = Message<"seatlock.v1.PerformanceSeeded"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: repeated seatlock.v1.SeatDef seats = 2;
+   */
+  seats: SeatDef[];
+};
+
+/**
+ * Describes the message seatlock.v1.PerformanceSeeded.
+ * Use `create(PerformanceSeededSchema)` to create a new message.
+ */
+export const PerformanceSeededSchema: GenMessage<PerformanceSeeded> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 0);
+
+/**
+ * SeedPerformance was refused — the only cause today is re-seeding a performance
+ * that already has seats. Internal/operational, not shown to buyers.
+ *
+ * @generated from message seatlock.v1.PerformanceSeedRejected
+ */
+export type PerformanceSeedRejected = Message<"seatlock.v1.PerformanceSeedRejected"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: seatlock.v1.RejectionReason reason = 2;
+   */
+  reason: RejectionReason;
+};
+
+/**
+ * Describes the message seatlock.v1.PerformanceSeedRejected.
+ * Use `create(PerformanceSeedRejectedSchema)` to create a new message.
+ */
+export const PerformanceSeedRejectedSchema: GenMessage<PerformanceSeedRejected> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 1);
 
 /**
  * A hold succeeded: the seats are now unavailable to anyone else until confirmed or expired.
@@ -44,7 +97,7 @@ export type SeatsHeld = Message<"seatlock.v1.SeatsHeld"> & {
  * Use `create(SeatsHeldSchema)` to create a new message.
  */
 export const SeatsHeldSchema: GenMessage<SeatsHeld> = /*@__PURE__*/
-  messageDesc(file_seatlock_v1_events, 0);
+  messageDesc(file_seatlock_v1_events, 2);
 
 /**
  * @generated from message seatlock.v1.SeatsHeldRejected
@@ -76,7 +129,7 @@ export type SeatsHeldRejected = Message<"seatlock.v1.SeatsHeldRejected"> & {
  * Use `create(SeatsHeldRejectedSchema)` to create a new message.
  */
 export const SeatsHeldRejectedSchema: GenMessage<SeatsHeldRejected> = /*@__PURE__*/
-  messageDesc(file_seatlock_v1_events, 1);
+  messageDesc(file_seatlock_v1_events, 3);
 
 /**
  * A hold was refused. Not an error — a normal, expected outcome under contention.
@@ -98,6 +151,11 @@ export enum RejectionReason {
    * @generated from enum value: REJECTION_REASON_SEAT_UNKNOWN = 2;
    */
   SEAT_UNKNOWN = 2,
+
+  /**
+   * @generated from enum value: REJECTION_REASON_PERFORMANCE_ALREADY_SEEDED = 3;
+   */
+  PERFORMANCE_ALREADY_SEEDED = 3,
 }
 
 /**

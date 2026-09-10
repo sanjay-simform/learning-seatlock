@@ -64,6 +64,16 @@ Rebuilding a projection = new consumer group from offset 0, or reset the existin
 `./x replay <group>`. This must be a routine, boring operation. If a projection cannot be rebuilt
 from the log alone, that is a bug in the projection, not a reason to keep state elsewhere.
 
+## Seat catalog is event-sourced too
+
+The venue/seat/price-tier catalog is reference data, but it is **not** loaded from Postgres by
+`seat-writer` — that would violate "Kafka is the only source of truth" and the boundary table's
+"seat-writer never touches Postgres". Instead, a performance's catalog is established by a
+`SeedPerformance` command producing a `PerformanceSeeded` event — the first event in every
+performance's stream. `seat-writer`'s initial state for a performance is empty until this has
+replayed. A seed script just publishes this command like any other; there is no special
+bootstrap path.
+
 ## Phase 1 scope
 
 Phase 1 implements `decide`/`apply`, the commands→events flow and the seat-map projection, with

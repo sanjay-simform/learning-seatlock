@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Shared value type: a single seat's static definition. Imported by both commands
+// and events — catalog data is reference data, not an aggregate of its own.
+message SeatDef {
+  string seat_id = 1;        // e.g. "A-12"
+  string section = 2;        // e.g. "orchestra"
+  string price_tier_id = 3;  // e.g. "tier-standard"
+}

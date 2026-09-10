@@ -5,12 +5,17 @@ it is not a claim — it is a guess.
 
 ## 1. Aggregate specs (`libs/domain`) — the primary layer
 
-Pure given/when/then over events. No infra, no mocks, no DI, milliseconds to run.
+Pure given/when over events, using the generic `specFor` helper in
+`libs/domain/src/testing/machine-spec.ts` (every aggregate exposes `{initial, decide, apply}`,
+so one helper covers all of them — seat-map today, saga/waiting-room later). No infra, no mocks,
+no DI, milliseconds to run.
 
 ```ts
-given([seatsHeld({ seatIds: ['A-12'], holdId: 'h1' })])
-  .when(holdSeats({ seatIds: ['A-12'], holdId: 'h2' }))
-  .thenRejected('SEAT_NOT_AVAILABLE')
+const events = specFor(seatMapMachine)
+  .given([seatsHeldEvent({ seatIds: ['A-12'], holdId: 'h1' })])
+  .when(holdSeatsCommand({ seatIds: ['A-12'], holdId: 'h2' }));
+
+expect(events).toEqual([{ type: 'SeatsHeldRejected', reason: 'SEAT_NOT_AVAILABLE', ... }]);
 ```
 
 Every rejection path needs a spec. Oversell is prevented here first and proven under load later.

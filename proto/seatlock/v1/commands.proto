@@ -2,9 +2,21 @@ syntax = "proto3";
 
 package seatlock.v1;
 
+import "seatlock/v1/catalog.proto";
+
 // Commands are imperative and may be rejected. Published to seatlock.commands.v1,
 // keyed by performance_id so every command for a performance lands in one partition
 // (see .claude/rules/architecture.md#why-single-writer).
+
+// Define a performance's seat catalog. Must be the first command for a
+// performance_id — the aggregate has no seats to hold until this has been applied.
+// Rejected if the performance is already seeded (replaying this is not how you
+// change a catalog; that needs a new performance_id).
+message SeedPerformance {
+  string performance_id = 1;
+  repeated SeatDef seats = 2;
+  int64 requested_at_ms = 3;
+}
 
 // Ask to hold one or more seats for a performance. seat_writer answers with either
 // SeatsHeld or SeatsHeldRejected on seatlock.events.v1.

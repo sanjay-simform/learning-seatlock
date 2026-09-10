@@ -1,0 +1,82 @@
+// Pure domain types for the seat-map aggregate. Deliberately independent of the
+// protobuf wire types in @seatlock/contracts — mapping wire <-> domain happens at
+// the seat-writer's Kafka boundary, not here. See .claude/rules/event-sourcing.md.
+
+export interface SeatDef {
+  readonly seatId: string;
+  readonly section: string;
+  readonly priceTierId: string;
+}
+
+export type SeatStatus = 'AVAILABLE' | 'HELD';
+
+export interface SeatState {
+  readonly status: SeatStatus;
+  readonly section: string;
+  readonly priceTierId: string;
+  readonly holdId?: string;
+}
+
+/** All seats known to this performance. Empty until PerformanceSeeded is applied. */
+export type SeatMapState = Readonly<Record<string, SeatState>>;
+
+export type RejectionReason =
+  | 'SEAT_NOT_AVAILABLE'
+  | 'SEAT_UNKNOWN'
+  | 'PERFORMANCE_ALREADY_SEEDED';
+
+// --- Commands (imperative, may be rejected) ---
+
+export interface SeedPerformanceCommand {
+  readonly type: 'SeedPerformance';
+  readonly performanceId: string;
+  readonly seats: readonly SeatDef[];
+  readonly requestedAtMs: number;
+}
+
+export interface HoldSeatsCommand {
+  readonly type: 'HoldSeats';
+  readonly performanceId: string;
+  readonly seatIds: readonly string[];
+  readonly holdId: string;
+  readonly requestedAtMs: number;
+}
+
+export type Command = SeedPerformanceCommand | HoldSeatsCommand;
+
+// --- Events (past-tense facts, never rejected — a "rejected" event is still a
+// fact: the fact that the command was refused) ---
+
+export interface PerformanceSeededEvent {
+  readonly type: 'PerformanceSeeded';
+  readonly performanceId: string;
+  readonly seats: readonly SeatDef[];
+}
+
+export interface PerformanceSeedRejectedEvent {
+  readonly type: 'PerformanceSeedRejected';
+  readonly performanceId: string;
+  readonly reason: RejectionReason;
+}
+
+export interface SeatsHeldEvent {
+  readonly type: 'SeatsHeld';
+  readonly performanceId: string;
+  readonly seatIds: readonly string[];
+  readonly holdId: string;
+  readonly heldAtMs: number;
+}
+
+export interface SeatsHeldRejectedEvent {
+  readonly type: 'SeatsHeldRejected';
+  readonly performanceId: string;
+  readonly seatIds: readonly string[];
+  readonly holdId: string;
+  readonly reason: RejectionReason;
+}
+
+export type DomainEvent =
+  | PerformanceSeededEvent
+  | PerformanceSeedRejectedEvent
+  | SeatsHeldEvent
+  | SeatsHeldRejectedEvent;

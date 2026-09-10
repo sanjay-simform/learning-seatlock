@@ -6,3 +6,4 @@ plugins:
     out: ../libs/contracts/src/gen
     opt:
       - target=ts
+      - import_extension=js

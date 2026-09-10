@@ -4,6 +4,7 @@ packages:
 
 allowBuilds:
   '@bufbuild/buf': true
+  '@confluentinc/kafka-javascript': true
   '@nestjs/core': false
   '@parcel/watcher': true
   '@swc/core': true

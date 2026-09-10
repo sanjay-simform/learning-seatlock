@@ -20,19 +20,27 @@ Pin exact versions — never `latest`. Resolved during Phase 1, recorded here:
 
 | Service | Image | Notes |
 |---|---|---|
-| Kafka | `apache/kafka` (KRaft, single node) | `KAFKA_HEAP_OPTS=-Xmx512m -Xms512m`. No ZooKeeper |
-| Postgres | `postgres` (alpine) | `shared_buffers=128MB` |
-| Redis | `redis` (alpine) | AGPL build, `--appendonly no` in dev |
-| RabbitMQ | `rabbitmq` (management-alpine + delayed-message plugin) | plugin needed for delayed exchange |
+| Kafka | `apache/kafka:4.1.1` (KRaft, single node) | `KAFKA_HEAP_OPTS=-Xmx512m -Xms512m`. No ZooKeeper |
+| Postgres | `postgres:17-alpine` | `shared_buffers=128MB` |
+| Redis | `redis:8-alpine` | AGPLv3 build, `--appendonly no` in dev |
+| RabbitMQ | `rabbitmq:4-management-alpine` | delayed-message plugin added when Phase 4 needs it |
 
 ## Ports
 
-| 3000 | api-gateway | 3004 | seat-writer (health) |
-| 3001 | realtime-gateway | 3005 | telemetry HTTP |
-| 3002 | projector (health) | 50051 | telemetry gRPC |
-| 3003 | workflow (health) | 4200 | web (Next.js) |
-| 9092 | kafka | 5432 | postgres |
-| 6379 | redis | 5672 / 15672 | rabbitmq / mgmt |
+**Host ports are non-standard** — this machine already runs something on 5432/6379/9092 for
+another project, so Compose maps to `19092`/`15432`/`16379` instead. Never assume the default
+port; read `.env` / `docker-compose.yml`. Nx-served apps (native, not containerized) connect to
+these host ports; only container-to-container traffic inside Compose uses the standard internal
+port (e.g. `kafka:9092`).
+
+| Port | Service | | Port | Service |
+|---|---|---|---|---|
+| 3000 | api-gateway | | 3004 | seat-writer (health) |
+| 3001 | realtime-gateway | | 3005 | telemetry HTTP |
+| 3002 | projector (health) | | 50051 | telemetry gRPC |
+| 3003 | workflow (health) | | 4200 | web (Next.js) |
+| **19092** | kafka (host) | | **15432** | postgres (host) |
+| **16379** | redis (host) | | 5672 / 15672 | rabbitmq / mgmt |
 
 ## Env
 

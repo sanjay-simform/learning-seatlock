@@ -1,0 +1,13 @@
+// Single source of truth for topic names and partition counts. See
+// .claude/rules/messaging.md#topic-naming — commands/events/snapshots partition
+// counts must match (the writer's state is keyed per-partition).
+
+export const COMMANDS_TOPIC = 'seatlock.commands.v1';
+export const EVENTS_TOPIC = 'seatlock.events.v1';
+export const SNAPSHOTS_TOPIC = 'seatlock.snapshots.v1'; // introduced in Phase 2
+
+export const DEV_PARTITION_COUNT = 6;
+
+export function consumerGroup(service: string, purpose: string): string {
+  return `seatlock.${service}.${purpose}`;
+}

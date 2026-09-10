@@ -41,6 +41,13 @@ export interface PartitionedCommandConsumerOptions {
 
 export class PartitionedCommandConsumer {
   private readonly consumer: KafkaConsumerType;
+  // Serializes handle() calls across ALL assigned partitions. 'data' fires
+  // per message with no back-pressure on the previous listener call, so
+  // without this chain two messages on the same partition can run handle()
+  // concurrently -- silently breaking the single-writer's one invariant
+  // (see architecture.md#why-single-writer). A real bug caught by running
+  // this for real: two competing HoldSeats for the same seat both succeeded.
+  private processingChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: PartitionedCommandConsumerOptions) {
     const topicConfig: ConsumerTopicConfig = { 'auto.offset.reset': 'earliest' };
@@ -63,13 +70,30 @@ export class PartitionedCommandConsumer {
 
     this.consumer.subscribe([this.options.topic]);
     this.consumer.on('data', (message: Message) => {
-      void this.handle(message);
+      this.enqueue(message);
     });
     this.consumer.consume();
   }
 
   stop(): Promise<void> {
     return new Promise((resolve) => this.consumer.disconnect(() => resolve()));
+  }
+
+  /** Chains onto the running tail instead of firing independently -- this IS
+   *  the serialization the single-writer depends on. Partitions are handled
+   *  on one shared chain (fine for Phase 1's partition count); splitting the
+   *  chain per-partition is the natural optimization if that ever throttles
+   *  throughput, but never remove the chaining itself. */
+  private enqueue(message: Message): void {
+    this.processingChain = this.processingChain.then(() => this.handle(message));
+    this.processingChain.catch((err: unknown) => {
+      // An uncommitted offset here must never let a later message's commit
+      // pass it -- that would skip it forever on the next restart. Crash
+      // loudly instead of risking silent data loss (see conventions.md).
+      // eslint-disable-next-line no-console
+      console.error('[PartitionedCommandConsumer] fatal: command processing failed, stopping', err);
+      process.exit(1);
+    });
   }
 
   private async handle(message: Message): Promise<void> {

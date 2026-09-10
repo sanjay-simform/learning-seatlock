@@ -18,5 +18,8 @@
       "type:infra"
     ]
   },
-  "dependencies": {}
+  "dependencies": {
+    "pg": "^8.23.0",
+    "typeorm": "^1.1.1"
+  }
 }

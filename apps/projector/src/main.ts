@@ -1,21 +1,28 @@
-/**
- * This is not a production server yet!
- * This is only a minimal backend to get started.
- */
-
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app/app.module';
+import { MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { EVENTS_TOPIC, consumerGroup } from '@seatlock/messaging';
+import { AppModule } from './app/app.module.js';
 
 async function bootstrap() {
+  const brokers = [process.env['KAFKA_BROKERS'] ?? 'localhost:19092'];
+
   const app = await NestFactory.create(AppModule);
-  const globalPrefix = 'api';
-  app.setGlobalPrefix(globalPrefix);
-  const port = process.env.PORT || 3000;
+  app.connectMicroservice<MicroserviceOptions>({
+    transport: Transport.KAFKA,
+    options: {
+      client: { brokers },
+      consumer: { groupId: consumerGroup('projector', 'seatmap') },
+      subscribe: { fromBeginning: true },
+    },
+  });
+
+  await app.startAllMicroservices();
+  Logger.log(`projector consuming ${EVENTS_TOPIC} from ${brokers.join(',')}`);
+
+  const port = process.env['PORT'] ?? 3002;
   await app.listen(port);
-  Logger.log(
-    `🚀 Application is running on: http://localhost:${port}/${globalPrefix}`,
-  );
+  Logger.log(`projector health endpoint on http://localhost:${port}/health`);
 }
 
 bootstrap();

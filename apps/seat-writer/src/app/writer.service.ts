@@ -8,7 +8,6 @@
 // first.
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import type { Message } from '@confluentinc/kafka-javascript';
 import { apply, decide, initialSeatMapState, type SeatMapState } from '@seatlock/domain';
 import {
   COMMANDS_TOPIC,
@@ -18,6 +17,7 @@ import {
   consumerGroup,
   replayPartitionToEnd,
   unpackEnvelope,
+  type Message,
 } from '@seatlock/messaging';
 import { decodeCommand, decodeEvent, encodeEvent, keyForEvent } from '@seatlock/seat-map-codec';
 import { createLogger, runWithCorrelation } from '@seatlock/logging';
@@ -59,13 +59,11 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
   }
 
   status() {
-    return {
-      readyPartitions: [...this.readyPartitions].sort((a, b) => a - b),
-      performancesLoaded: [...this.partitionState.values()].reduce(
-        (sum, state) => sum + new Set(Object.values(state).map((s) => s.status)).size,
-        0,
-      ),
-    };
+    const seatsLoaded = [...this.partitionState.values()].reduce(
+      (sum, state) => sum + Object.keys(state).length,
+      0,
+    );
+    return { readyPartitions: [...this.readyPartitions].sort((a, b) => a - b), seatsLoaded };
   }
 
   private async restorePartition(partition: number): Promise<void> {

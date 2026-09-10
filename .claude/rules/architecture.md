@@ -36,7 +36,8 @@ browser ──events──> telemetry (Go) ──> kafka: seatlock.telemetry.v1 
 4. **No synchronous service-to-service calls** except documented gRPC hops
    (currently: `api-gateway` → `telemetry` for bot-score/analytics reads). Everything else: events.
 5. **Broker clients live only in `libs/messaging`.** Services depend on that lib, never on
-   `@confluentinc/kafka-javascript`, `amqplib` or `ioredis` directly.
+   `@confluentinc/kafka-javascript`, `amqplib` or `ioredis` directly — not even for a type-only
+   import. `libs/messaging` re-exports whatever types a caller needs (e.g. `Message`).
 6. **Domain has no infrastructure imports.** Aggregates are pure functions over events.
    Nx tags enforce: `type:domain` cannot depend on `type:infra`.
 7. **Correlation propagates everywhere.** `correlationId` (request-scoped), `causationId` (the id

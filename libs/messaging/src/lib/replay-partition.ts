@@ -58,7 +58,13 @@ export function replayPartitionToEnd(options: ReplayPartitionOptions): Promise<v
     });
 
     consumer.on('data', (message) => {
-      onMessage(message);
+      try {
+        onMessage(message);
+      } catch (err) {
+        // A malformed/undecodable message must not crash-loop the writer on restart.
+        // Log and continue; single bad messages must never block replay of everything after.
+        console.error('Error processing message at offset', message.offset, ':', err);
+      }
       if (targetOffset >= 0 && message.offset + 1 >= targetOffset) {
         finish();
       }

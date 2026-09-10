@@ -1,0 +1,15 @@
+{
+  "planPath": "docs/superpowers/plans/2026-09-10-phase2-write-hardening.md",
+  "tasks": [
+    { "id": 0, "subject": "Task 1: Snapshot protobuf contract + codegen", "status": "pending" },
+    { "id": 1, "subject": "Task 2: Snapshot codec (encode/decode)", "status": "pending", "blockedBy": [0] },
+    { "id": 2, "subject": "Task 3: Idempotency LRU cache", "status": "pending" },
+    { "id": 3, "subject": "Task 4: snapshot-store.ts read/write", "status": "pending", "blockedBy": [1, 2] },
+    { "id": 4, "subject": "Task 5: Make onPartitionsRevoked awaitable", "status": "pending" },
+    { "id": 5, "subject": "Task 6: Wire restore/idempotency/snapshot triggers into writer.service.ts", "status": "pending", "blockedBy": [3, 4] },
+    { "id": 6, "subject": "Task 7: Integration tests — snapshot round-trip, replay-since-offset", "status": "pending", "blockedBy": [5] },
+    { "id": 7, "subject": "Task 8: Integration test — kill-the-writer mid-flight recovery", "status": "pending", "blockedBy": [5] },
+    { "id": 8, "subject": "Task 9: k6 oversell proof under load", "status": "pending", "blockedBy": [5] }
+  ],
+  "lastUpdated": "2026-09-10T00:00:00Z"
+}

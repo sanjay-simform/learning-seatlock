@@ -276,6 +276,18 @@ importers:
       '@nestjs/platform-express':
         specifier: ^11.0.0
         version: 11.2.3(@nestjs/common@11.2.3(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/core@11.2.3)
+      '@seatlock/domain':
+        specifier: workspace:*
+        version: link:../../libs/domain
+      '@seatlock/logging':
+        specifier: workspace:*
+        version: link:../../libs/logging
+      '@seatlock/messaging':
+        specifier: workspace:*
+        version: link:../../libs/messaging
+      '@seatlock/seat-map-codec':
+        specifier: workspace:*
+        version: link:../../libs/seat-map-codec
       reflect-metadata:
         specifier: ^0.2.0
         version: 0.2.2

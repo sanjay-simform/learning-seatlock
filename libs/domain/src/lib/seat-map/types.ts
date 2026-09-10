@@ -17,8 +17,19 @@ export interface SeatState {
   readonly holdId?: string;
 }
 
-/** All seats known to this performance. Empty until PerformanceSeeded is applied. */
+/**
+ * All seats known to this PARTITION — one instance of this state is held per
+ * Kafka partition (see .claude/rules/architecture.md#why-single-writer), and one
+ * partition holds MANY performances (hash-partitioned by performanceId). Every
+ * performance reuses the same seat labels ("A-1" exists in every venue), so keys
+ * are composite — see seatKey() — never a bare seatId.
+ */
 export type SeatMapState = Readonly<Record<string, SeatState>>;
+
+/** The only correct way to build a SeatMapState key. Never index by seatId alone. */
+export function seatKey(performanceId: string, seatId: string): string {
+  return `${performanceId}::${seatId}`;
+}
 
 export type RejectionReason =
   | 'SEAT_NOT_AVAILABLE'

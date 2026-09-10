@@ -113,6 +113,42 @@ describe('seat-map aggregate', () => {
     ]);
   });
 
+  it('keeps two performances sharing a partition fully isolated — same seat label, no cross-talk', () => {
+    // One partition holds many performances (hash-partitioned by performanceId),
+    // and every venue reuses labels like "A-1". Regression for a real bug: state
+    // was once keyed by bare seatId, so this scenario would have let perf-2's
+    // seed reject perf-1's hold, or worse, let holding perf-1's "A-1" also mark
+    // perf-2's "A-1" as held.
+    const seededOther: DomainEvent = {
+      type: 'PerformanceSeeded',
+      performanceId: 'perf-2',
+      seats: [{ seatId: 'A-1', section: 'orchestra', priceTierId: 'tier-standard' }],
+    };
+
+    const holdInOther = spec.given([seeded, seededOther]).when({
+      type: 'HoldSeats',
+      performanceId: 'perf-2',
+      seatIds: ['A-1'],
+      holdId: 'hold-x',
+      requestedAtMs: 1,
+    });
+    expect(holdInOther).toEqual([
+      { type: 'SeatsHeld', performanceId: 'perf-2', seatIds: ['A-1'], holdId: 'hold-x', heldAtMs: 1 },
+    ]);
+
+    const heldInOther: DomainEvent = holdInOther[0] as DomainEvent;
+    const holdInFirstStillWorks = spec.given([seeded, seededOther, heldInOther]).when({
+      type: 'HoldSeats',
+      performanceId: 'perf-1',
+      seatIds: ['A-1'],
+      holdId: 'hold-y',
+      requestedAtMs: 2,
+    });
+    expect(holdInFirstStillWorks).toEqual([
+      { type: 'SeatsHeld', performanceId: 'perf-1', seatIds: ['A-1'], holdId: 'hold-y', heldAtMs: 2 },
+    ]);
+  });
+
   it('rejects a multi-seat hold if any one seat is unavailable — all or nothing', () => {
     const alreadyHeld: DomainEvent = {
       type: 'SeatsHeld',

@@ -1,20 +1,20 @@
 // The seat-map aggregate: pure decide/apply over SeatMapState. No I/O, no clock,
 // no randomness, no DI — see .claude/rules/event-sourcing.md#aggregate-contract.
-// This is what seat-writer runs, single-threaded, per partition.
+// This is what seat-writer runs, single-threaded, per partition — and one
+// partition's state holds many performances, so every lookup goes through
+// seatKey(performanceId, seatId), never a bare seatId. See types.ts.
 
-import type {
-  Command,
-  DomainEvent,
-  SeatMapState,
-  SeatState,
-} from './types.js';
+import { seatKey, type Command, type DomainEvent, type SeatMapState, type SeatState } from './types.js';
 
 export const initialSeatMapState: SeatMapState = {};
 
 export function decide(state: SeatMapState, command: Command): readonly DomainEvent[] {
   switch (command.type) {
     case 'SeedPerformance': {
-      if (Object.keys(state).length > 0) {
+      const alreadySeeded = command.seats.some(
+        (seat) => state[seatKey(command.performanceId, seat.seatId)] !== undefined,
+      );
+      if (alreadySeeded) {
         return [
           {
             type: 'PerformanceSeedRejected',
@@ -34,7 +34,7 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
 
     case 'HoldSeats': {
       for (const seatId of command.seatIds) {
-        const seat = state[seatId];
+        const seat = state[seatKey(command.performanceId, seatId)];
         if (!seat) {
           return [rejectHold(command, 'SEAT_UNKNOWN')];
         }
@@ -61,7 +61,7 @@ export function apply(state: SeatMapState, event: DomainEvent): SeatMapState {
     case 'PerformanceSeeded': {
       const next: Record<string, SeatState> = { ...state };
       for (const seat of event.seats) {
-        next[seat.seatId] = {
+        next[seatKey(event.performanceId, seat.seatId)] = {
           status: 'AVAILABLE',
           section: seat.section,
           priceTierId: seat.priceTierId,
@@ -73,9 +73,10 @@ export function apply(state: SeatMapState, event: DomainEvent): SeatMapState {
     case 'SeatsHeld': {
       const next: Record<string, SeatState> = { ...state };
       for (const seatId of event.seatIds) {
-        const seat = next[seatId];
+        const key = seatKey(event.performanceId, seatId);
+        const seat = next[key];
         if (!seat) continue; // defensive only — decide() never allows this
-        next[seatId] = { ...seat, status: 'HELD', holdId: event.holdId };
+        next[key] = { ...seat, status: 'HELD', holdId: event.holdId };
       }
       return next;
     }

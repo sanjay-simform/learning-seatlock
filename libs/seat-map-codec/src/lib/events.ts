@@ -1,0 +1,106 @@
+// Domain DomainEvent <-> protobuf, both directions. seat-writer encodes (and also
+// decodes, to replay its own event log on restore — see event-sourcing.md);
+// projector and realtime-gateway decode only.
+
+import { create } from '@bufbuild/protobuf';
+import {
+  PerformanceSeedRejectedSchema,
+  PerformanceSeededSchema,
+  SeatsHeldRejectedSchema,
+  SeatsHeldSchema,
+  type Envelope,
+} from '@seatlock/contracts';
+import type { DomainEvent } from '@seatlock/domain';
+import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
+import { reasonFromWire, reasonToWire } from './reason.js';
+
+export function encodeEvent(event: DomainEvent, meta: EnvelopeMeta): PackedEnvelope {
+  switch (event.type) {
+    case 'PerformanceSeeded':
+      return packEnvelope(
+        PerformanceSeededSchema,
+        create(PerformanceSeededSchema, {
+          performanceId: event.performanceId,
+          seats: event.seats.map((s) => ({ seatId: s.seatId, section: s.section, priceTierId: s.priceTierId })),
+        }),
+        meta,
+      );
+    case 'PerformanceSeedRejected':
+      return packEnvelope(
+        PerformanceSeedRejectedSchema,
+        create(PerformanceSeedRejectedSchema, {
+          performanceId: event.performanceId,
+          reason: reasonToWire(event.reason),
+        }),
+        meta,
+      );
+    case 'SeatsHeld':
+      return packEnvelope(
+        SeatsHeldSchema,
+        create(SeatsHeldSchema, {
+          performanceId: event.performanceId,
+          seatIds: [...event.seatIds],
+          holdId: event.holdId,
+          heldAtMs: BigInt(event.heldAtMs),
+        }),
+        meta,
+      );
+    case 'SeatsHeldRejected':
+      return packEnvelope(
+        SeatsHeldRejectedSchema,
+        create(SeatsHeldRejectedSchema, {
+          performanceId: event.performanceId,
+          seatIds: [...event.seatIds],
+          holdId: event.holdId,
+          reason: reasonToWire(event.reason),
+        }),
+        meta,
+      );
+  }
+}
+
+/** Returns undefined for an unrecognized type or an unrecognized wire enum value
+ *  (e.g. a reason added by a newer producer) — callers should skip, not throw:
+ *  a forward-compatible consumer must tolerate fields it doesn't understand yet. */
+export function decodeEvent(envelope: Envelope): DomainEvent | undefined {
+  switch (envelope.type) {
+    case PerformanceSeededSchema.typeName: {
+      const msg = unpackPayload(envelope, PerformanceSeededSchema);
+      return {
+        type: 'PerformanceSeeded',
+        performanceId: msg.performanceId,
+        seats: msg.seats.map((s) => ({ seatId: s.seatId, section: s.section, priceTierId: s.priceTierId })),
+      };
+    }
+    case PerformanceSeedRejectedSchema.typeName: {
+      const msg = unpackPayload(envelope, PerformanceSeedRejectedSchema);
+      const reason = reasonFromWire(msg.reason);
+      if (!reason) return undefined;
+      return { type: 'PerformanceSeedRejected', performanceId: msg.performanceId, reason };
+    }
+    case SeatsHeldSchema.typeName: {
+      const msg = unpackPayload(envelope, SeatsHeldSchema);
+      return {
+        type: 'SeatsHeld',
+        performanceId: msg.performanceId,
+        seatIds: msg.seatIds,
+        holdId: msg.holdId,
+        heldAtMs: Number(msg.heldAtMs),
+      };
+    }
+    case SeatsHeldRejectedSchema.typeName: {
+      const msg = unpackPayload(envelope, SeatsHeldRejectedSchema);
+      const reason = reasonFromWire(msg.reason);
+      if (!reason) return undefined;
+      return {
+        type: 'SeatsHeldRejected',
+        performanceId: msg.performanceId,
+        seatIds: msg.seatIds,
+        holdId: msg.holdId,
+        reason,
+      };
+    }
+    default:
+      return undefined;
+  }
+}

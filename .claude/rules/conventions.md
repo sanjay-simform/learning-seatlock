@@ -28,9 +28,14 @@ key files, gotchas. Keep it under 30 lines. It is loaded whenever a session touc
 |---|---|
 | `type:app` | `type:domain`, `type:infra`, `type:contracts`, `type:util` |
 | `type:domain` | `type:contracts`, `type:util` — **never** `type:infra` |
-| `type:infra` | `type:contracts`, `type:util` |
+| `type:infra` | `type:domain`, `type:infra`, `type:contracts`, `type:util` |
 | `type:contracts` | nothing |
 | `type:util` | nothing |
+
+`type:infra` depending on `type:domain` is the ports-and-adapters direction: an adapter
+(e.g. `libs/seat-map-codec`) translates wire types to domain types, so it must see both —
+the domain lib itself still never imports infra. Infra may also depend on sibling infra libs
+(e.g. a codec lib calling `libs/messaging`'s envelope helpers).
 
 Apps never import other apps.
 

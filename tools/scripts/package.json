@@ -11,6 +11,7 @@
     "@seatlock/domain": "workspace:*",
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
-    "@seatlock/seat-map-codec": "workspace:*"
+    "@seatlock/seat-map-codec": "workspace:*",
+    "socket.io-client": "^4.8.3"
   }
 }

@@ -501,6 +501,9 @@ importers:
       '@seatlock/seat-map-codec':
         specifier: workspace:*
         version: link:../../libs/seat-map-codec
+      socket.io-client:
+        specifier: ^4.8.3
+        version: 4.8.3
 
 packages:
 

@@ -6,4 +6,5 @@ export * from './lib/replay-partition.js';
 export * from './lib/partitioned-command-consumer.js';
 export * from './lib/redis.js';
 export * from './lib/ensure-topics.js';
+export * from './lib/partition-key.js';
 export type { Redis } from 'ioredis';

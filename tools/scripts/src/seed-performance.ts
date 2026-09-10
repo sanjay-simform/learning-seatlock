@@ -4,7 +4,7 @@
 // event-sourced-too. Usage: tsx seed-performance.ts <performanceId> [rows] [cols]
 
 import { newId } from '@seatlock/logging';
-import { COMMANDS_TOPIC, KafkaProducer } from '@seatlock/messaging';
+import { COMMANDS_TOPIC, DEV_PARTITION_COUNT, KafkaProducer, partitionForKey } from '@seatlock/messaging';
 import { encodeCommand, keyForCommand } from '@seatlock/seat-map-codec';
 import type { Command, SeatDef } from '@seatlock/domain';
 
@@ -36,9 +36,15 @@ const command: Command = {
 const correlationId = newId();
 const packed = encodeCommand(command, { correlationId, causationId: correlationId });
 
+const key = keyForCommand(command);
+const partition = partitionForKey(key, DEV_PARTITION_COUNT);
+
 const producer = new KafkaProducer({ 'bootstrap.servers': brokers });
 await producer.connect();
-await producer.send(COMMANDS_TOPIC, keyForCommand(command), packed);
+await producer.send(COMMANDS_TOPIC, key, packed, partition);
 await producer.disconnect();
 
-console.log(`seeded ${performanceId}: ${seats.length} seats (${rows} rows x ${cols} cols), correlationId=${correlationId}`);
+console.log(
+  `seeded ${performanceId}: ${seats.length} seats (${rows} rows x ${cols} cols), ` +
+    `partition=${partition}, correlationId=${correlationId}`,
+);

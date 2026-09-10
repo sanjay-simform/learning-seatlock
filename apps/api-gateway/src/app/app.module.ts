@@ -12,6 +12,11 @@ import { SeatsController } from './seats.controller.js';
         transport: Transport.KAFKA,
         options: {
           client: { clientId: 'api-gateway', brokers: [process.env['KAFKA_BROKERS'] ?? 'localhost:19092'] },
+          // No partitioner config here: CommandProducerService computes an
+          // explicit partition itself (partitionForKey) and passes it per
+          // message, bypassing kafkajs's built-in partitioner entirely -- see
+          // that service and messaging.md's gotchas section for why trusting
+          // a partitioner to agree with librdkafka's was a real, verified bug.
           producer: { allowAutoTopicCreation: false },
         },
       },

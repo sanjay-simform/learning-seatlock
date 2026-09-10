@@ -25,10 +25,16 @@ export class KafkaProducer {
     });
   }
 
-  /** Sends a packed envelope. `partition: null` lets librdkafka's default
-   *  partitioner hash `key` — this is what keeps every message for one
-   *  performanceId on the same partition (see messaging.md#topic-naming). */
-  send(topic: string, key: string, packed: PackedEnvelope, partition: number | null = null): Promise<number> {
+  /** Sends a packed envelope to an EXPLICIT partition -- required, not
+   *  optional. Never let a client library's built-in partitioner hash the
+   *  key: different Kafka client libraries do not agree with each other (or
+   *  even with matching "compatibility" options — verified, not assumed; see
+   *  messaging.md's gotchas section). Compute the partition yourself with
+   *  `partitionForKey(key, DEV_PARTITION_COUNT)` for a fresh command, or reuse
+   *  the incoming message's own partition when producing a derived event
+   *  (see WriterService — an event must land where its causing command did,
+   *  not wherever a hash recomputes to). */
+  send(topic: string, key: string, packed: PackedEnvelope, partition: number): Promise<number> {
     return new Promise((resolve, reject) => {
       this.producer.produce(
         topic,

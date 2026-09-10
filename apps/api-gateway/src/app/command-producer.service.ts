@@ -7,7 +7,7 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { COMMANDS_TOPIC, type EnvelopeMeta } from '@seatlock/messaging';
+import { COMMANDS_TOPIC, DEV_PARTITION_COUNT, partitionForKey, type EnvelopeMeta } from '@seatlock/messaging';
 import { encodeCommand, keyForCommand } from '@seatlock/seat-map-codec';
 import type { Command } from '@seatlock/domain';
 
@@ -23,11 +23,19 @@ export class CommandProducerService implements OnModuleInit {
 
   async send(command: Command, meta: EnvelopeMeta): Promise<void> {
     const packed = encodeCommand(command, meta);
+    const key = keyForCommand(command);
+    // Explicit partition, not kafkajs's built-in partitioner -- see
+    // KafkaProducer.send's doc comment and messaging.md's gotchas section.
+    // Nest's serializer passes unrecognized fields like `partition` straight
+    // through to kafkajs's producer.send(), which honors a per-message
+    // partition and skips its own partitioner entirely.
+    const partition = partitionForKey(key, DEV_PARTITION_COUNT);
     await firstValueFrom(
       this.client.emit(COMMANDS_TOPIC, {
-        key: keyForCommand(command),
+        key,
         value: Buffer.from(packed.bytes),
         headers: packed.headers,
+        partition,
       }),
     );
   }

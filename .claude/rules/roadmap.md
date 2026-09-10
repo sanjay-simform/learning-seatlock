@@ -58,4 +58,11 @@ rediscovered per service in later phases.
 
 ## Results log
 
-Append measured numbers per phase. Empty until Phase 2's k6 runs.
+### Phase 2 — k6 oversell proof
+
+`tools/k6/oversell.js` created (Task 9) but NOT YET RUN — k6 CLI binary not available in the current environment. Script is ready and verified against the specification; running it requires:
+- k6 installed locally
+- Full stack running (`./x up infra` + `pnpm nx run-many -t serve --projects=api-gateway,seat-writer,projector`)
+- A seeded performance with seat `A-1`
+
+Once run, record: VUs attempted, SeatsHeld count (must be exactly 1), rejections, p95 latency percentile.

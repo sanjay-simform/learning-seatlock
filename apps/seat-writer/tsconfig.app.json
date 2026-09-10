@@ -28,6 +28,9 @@
     },
     {
       "path": "../../libs/domain/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/contracts/tsconfig.lib.json"
     }
   ]
 }

@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Events are past-tense facts and are never rejected. Published to seatlock.events.v1,
+// keyed by performance_id. Consumed by projector (read models) and realtime-gateway
+// (socket fan-out). See .claude/rules/event-sourcing.md#naming.
+
+// A hold succeeded: the seats are now unavailable to anyone else until confirmed or expired.
+message SeatsHeld {
+  string performance_id = 1;
+  repeated string seat_ids = 2;
+  string hold_id = 3;
+  int64 held_at_ms = 4;
+}
+
+// A hold was refused. Not an error — a normal, expected outcome under contention.
+enum RejectionReason {
+  REJECTION_REASON_UNSPECIFIED = 0;
+  REJECTION_REASON_SEAT_NOT_AVAILABLE = 1;
+  REJECTION_REASON_SEAT_UNKNOWN = 2;
+}
+
+message SeatsHeldRejected {
+  string performance_id = 1;
+  repeated string seat_ids = 2;
+  string hold_id = 3;
+  RejectionReason reason = 4;
+}

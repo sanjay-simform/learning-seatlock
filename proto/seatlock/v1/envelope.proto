@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Wraps every message published to Kafka or RabbitMQ. See
+// .claude/rules/messaging.md#message-envelope and event-sourcing.md#event-evolution.
+//
+// Evolution rule: fields are append-only. Never remove, rename or renumber a field.
+// A breaking change to `payload`'s shape means a new message type, not a mutation
+// of an existing one.
+message Envelope {
+  string event_id = 1;        // uuidv7 — unique per message, sortable by time
+  string correlation_id = 2;  // shared by every message caused by one originating request
+  string causation_id = 3;    // event_id of the message that directly caused this one
+  int64 occurred_at_ms = 4;   // epoch milliseconds
+  string type = 5;            // fully-qualified type name, e.g. "seatlock.v1.HoldSeats"
+  bytes payload = 6;          // serialized Command or Event message named by `type`
+}

@@ -1,0 +1,38 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compileOnSave": false,
+  "files": [],
+  "references": [
+    {
+      "path": "./apps/api-gateway"
+    },
+    {
+      "path": "./apps/seat-writer"
+    },
+    {
+      "path": "./apps/projector"
+    },
+    {
+      "path": "./apps/realtime-gateway"
+    },
+    {
+      "path": "./libs/contracts"
+    },
+    {
+      "path": "./libs/domain"
+    },
+    {
+      "path": "./libs/messaging"
+    },
+    {
+      "path": "./libs/logging"
+    },
+    {
+      "path": "./libs/persistence"
+    },
+    {
+      "path": "./apps/web"
+    }
+  ],
+  "compilerOptions": {}
+}

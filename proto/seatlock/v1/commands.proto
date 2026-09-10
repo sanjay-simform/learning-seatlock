@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Commands are imperative and may be rejected. Published to seatlock.commands.v1,
+// keyed by performance_id so every command for a performance lands in one partition
+// (see .claude/rules/architecture.md#why-single-writer).
+
+// Ask to hold one or more seats for a performance. seat_writer answers with either
+// SeatsHeld or SeatsHeldRejected on seatlock.events.v1.
+message HoldSeats {
+  string performance_id = 1;
+  repeated string seat_ids = 2;
+  string hold_id = 3;          // client-supplied, identifies this specific hold attempt
+  string idempotency_key = 4;  // replaying this command with the same key is a no-op
+  int64 requested_at_ms = 5;
+}

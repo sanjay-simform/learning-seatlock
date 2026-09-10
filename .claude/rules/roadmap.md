@@ -5,7 +5,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 
 | # | Phase | Delivers | Concepts | Status |
 |---|---|---|---|---|
-| 1 | Thin slice | Hold a seat, watch it grey out in another browser tab | Nx, protobuf, Kafka command log, naive single-writer, one projection, Socket.io + Redis adapter | **approved, in progress** |
+| 1 | Thin slice | Hold a seat, watch it grey out in another browser tab | Nx, protobuf, Kafka command log, naive single-writer, one projection, Socket.io + Redis adapter | **done, verified** |
 | 2 | Write hardening | Snapshots + recovery | compacted topic, restore-on-assignment, replay, idempotency keys, oversell proof under k6, kill-the-writer | not started |
 | 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | not started |
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | not started |
@@ -30,6 +30,31 @@ gate scanning. Do not add them early — each is a later phase's lesson.
 **Verify:** `./x up infra` → serve → two browser tabs → hold `A-12` in one → greys out in the other
 within ~100ms. Plus an aggregate spec (given `SeatsHeld`, when `HoldSeats` same seat → rejected)
 and `./x trace <id>` showing the full hop chain.
+
+## Phase 1 — closing notes
+
+Built in one pass, then verified in small run-and-verify slices after a mid-build correction
+(see `.claude/rules/decisions.md`'s addendum). Every slice was proven against the real stack
+(Docker Compose infra, real Kafka round-trips, a real browser) — nothing here is asserted from
+reading code alone.
+
+Bugs found only by running the system (none were caught by typecheck/lint/unit tests):
+1. Native `.node` binding broken under webpack bundling (wrong `module_root` resolution).
+2. Oversell prevention broken under real concurrency — an unawaited async handler let two
+   messages on the same partition process concurrently. The domain aggregate was always correct;
+   this was a consumer-level race. Fixed with a serializing promise chain.
+3. Cross-client Kafka partitioning mismatch — kafkajs and librdkafka do not hash the same key to
+   the same partition, even with "compatible" options on both sides (verified empirically after
+   two wrong guesses). Fixed by owning partitioning ourselves (`partitionForKey`), never trusting
+   a library's built-in partitioner for cross-client consistency.
+4. Nest's Kafka transport silently `.toString()`s binary payloads unless `keepBinary: true`.
+5. TypeORM's dynamic driver loading and `@confluentinc/kafka-javascript`'s CJS export shape both
+   break under webpack bundling; both need explicit `externals` entries per app.
+6. Several `@nestjs/*` packages were installed unpinned and drifted to an incompatible major
+   version relative to `@nestjs/core`.
+
+All six are documented in `.claude/rules/messaging.md`'s gotchas section so they aren't
+rediscovered per service in later phases.
 
 ## Results log
 

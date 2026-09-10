@@ -8,9 +8,9 @@ Nx monorepo, NestJS + one Go service, Next.js frontend.
 
 | | |
 |---|---|
-| Phase | **1 of 9** — thin vertical slice (hold a seat, see it grey out in another tab) |
-| Exists | context layer only (this file, `.claude/`, `x`) |
-| Next | Nx workspace + Compose infra + 4 services + Next.js seat map |
+| Phase | **1 of 9** — thin vertical slice — **complete and verified end to end** |
+| Exists | Nx workspace, 6 services (api-gateway, seat-writer, projector, realtime-gateway) + web, Compose infra, protobuf contracts |
+| Next | Phase 2 — write hardening (snapshots + recovery). Await user approval before starting. |
 
 Phase roadmap: `.claude/rules/roadmap.md`. Update this table at every phase boundary.
 

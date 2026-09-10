@@ -1,3 +1,4 @@
 export * from './gen/seatlock/v1/envelope_pb.js';
 export * from './gen/seatlock/v1/commands_pb.js';
 export * from './gen/seatlock/v1/events_pb.js';
+export * from './gen/seatlock/v1/snapshots_pb.js';

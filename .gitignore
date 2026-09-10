@@ -1,0 +1,13 @@
+node_modules/
+dist/
+tmp/
+.nx/
+out-tsc/
+logs/
+*.log
+.env
+.env.local
+.DS_Store
+coverage/
+apps/telemetry/bin/
+.next/

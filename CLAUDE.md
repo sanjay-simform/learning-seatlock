@@ -1,0 +1,94 @@
+# seatlock
+
+Event-driven ticketing platform. **Learning project** for real-time + event-driven architecture
+(Kafka as event store, single-writer concurrency, CQRS, sagas, Socket.io, Redis Streams).
+Nx monorepo, NestJS + one Go service, Next.js frontend.
+
+## STATE
+
+| | |
+|---|---|
+| Phase | **1 of 9** — thin vertical slice (hold a seat, see it grey out in another tab) |
+| Exists | context layer only (this file, `.claude/`, `x`) |
+| Next | Nx workspace + Compose infra + 4 services + Next.js seat map |
+
+Phase roadmap: `.claude/rules/roadmap.md`. Update this table at every phase boundary.
+
+## HARD RULES — non-negotiable
+
+### 1. Search protocol (in this order, never skip a rung)
+1. **`ripwire`** — ALL structural context gathering. Symbols, callers, architecture, "where is X",
+   "what breaks if I change Y". Start cold with `./x map`.
+2. **`rg`** (ripgrep) — literal strings/regex only, when you already know the exact text.
+3. **`grep`/`find`** — FORBIDDEN as a leading command. A hook blocks them.
+   Use `rg --files -g '<glob>'` instead of `find`. Piped filtering (`docker ps | grep x`) is allowed.
+
+`./x find <term>` does 1→2 automatically. Prefer it. Other wrappers: `./x task "<change>"`
+(ranked signatures for what you are about to edit), `./x callers <Sym>`, `./x body <Sym>`.
+
+Two facts that cost tokens if forgotten:
+- Always pass **`--legend=compact`** to a direct `ripwire` call — the default legend is ~3-5KB of
+  prose per call. `./x` already does this.
+- ripwire does **not** index dot-directories, so `.claude/rules/*` is invisible to `./x find`.
+  The routing table below is the only way to reach them.
+
+### 2. Architecture invariants (see `.claude/rules/architecture.md` before changing any)
+- Kafka is the ONLY source of truth. Postgres and Redis hold **derived** state — always rebuildable.
+- Seat writes go through `seat-writer` ONLY. One consumer owns a partition; it is the single writer.
+- No service calls another synchronously except the documented gRPC hops. Everything else is events.
+- No raw Kafka/AMQP/Redis client outside `libs/messaging`. No exceptions.
+- Domain layer imports no infrastructure. Nx tags enforce this in lint.
+- Every command and event carries `correlationId` + `causationId` + `eventId`.
+
+### 3. Never
+- Add a hosted/SaaS dependency. Everything self-hosted + OSS (exception: SMTP + FCM for notifications).
+- Add an observability stack (Grafana/Prometheus/OTel). Debugging is NDJSON logs + `./x` scripts.
+- Introduce an abstraction with one implementation, or config for a value that never changes.
+- Claim something is verified without running it.
+
+## CONTEXT ROUTING — read only what the task needs
+
+| Working on | Read |
+|---|---|
+| Any architecture change | `.claude/rules/architecture.md` |
+| Why a tech was chosen / rejected | `.claude/rules/decisions.md` |
+| Topics, queues, headers, partitioning | `.claude/rules/messaging.md` |
+| Aggregates, events, snapshots, replay | `.claude/rules/event-sourcing.md` |
+| Naming, file layout, Nx tags, style | `.claude/rules/conventions.md` |
+| Tests, k6, how to prove a claim | `.claude/rules/testing.md` |
+| Compose, ports, env, RAM tuning | `.claude/rules/infra.md` |
+| Phase scope | `.claude/rules/roadmap.md` |
+| A specific service | that app's own `CLAUDE.md` |
+
+Do NOT read all of these. Read the row that matches, then `./x map` for code.
+
+## STACK
+
+Nx · pnpm · Node 24 · NestJS · Next.js (App Router, Tailwind, shadcn/ui, TanStack Query, Zustand)
+· Go 1.24 (franz-go) · Kafka KRaft · RabbitMQ · Redis 8 · Postgres (TypeORM) · Protobuf + Buf
+· Socket.io + Redis adapter · Vitest · k6 · pino · jose · Docker Compose
+
+Kafka client: Nest transport for consumers, `@confluentinc/kafka-javascript` in `seat-writer`.
+RabbitMQ: Nest RMQ transport + amqplib topology bootstrap.
+
+## SERVICES (6 + web)
+
+| Service | Owns |
+|---|---|
+| `api-gateway` | REST + OpenAPI, auth, command dispatch to Kafka |
+| `seat-writer` | Single-writer command processor, in-memory state, snapshots |
+| `projector` | All read-model consumers (Postgres + Redis) |
+| `workflow` | Saga orchestrator, timers, hold expiry |
+| `realtime-gateway` | Socket.io + Redis adapter, no business logic |
+| `telemetry` (Go) | Firehose ingestion, windowed aggregation, bot rules |
+| `web` | Next.js |
+
+## COMMANDS
+
+```
+./x help            # everything below, always current
+./x map             # ripwire architecture map — START HERE when cold
+./x find <term>     # ripwire, falling back to rg
+```
+
+Constraint: ~6GB usable RAM. Never run all services at once — use Compose profiles.

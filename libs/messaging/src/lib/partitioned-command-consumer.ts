@@ -14,6 +14,8 @@
 // the batch before assign() is called, so commands are physically undeliverable
 // until state is ready. Committing only after onMessage succeeds is what keeps
 // "offset committed before effect" from happening — see the concurrency-auditor.
+// Revoke is symmetric: `onPartitionsRevoked` is awaited before `unassign()`, so
+// a snapshot write started on revoke completes before the partition is released (Phase 2).
 
 import type {
   Assignment,
@@ -36,7 +38,7 @@ export interface PartitionedCommandConsumerOptions {
    *  is not committed and the message will be redelivered. A business rejection
    *  is a normal decide() outcome, not a throw. */
   readonly onMessage: (message: Message) => Promise<void>;
-  readonly onPartitionsRevoked?: (partitions: readonly number[]) => void;
+  readonly onPartitionsRevoked?: (partitions: readonly number[]) => void | Promise<void>;
 }
 
 export class PartitionedCommandConsumer {
@@ -105,9 +107,13 @@ export class PartitionedCommandConsumer {
     if (err.code === CODES.ERRORS.ERR__ASSIGN_PARTITIONS) {
       void this.assignAfterRestore(assignments);
     } else if (err.code === CODES.ERRORS.ERR__REVOKE_PARTITIONS) {
-      this.consumer.unassign();
-      this.options.onPartitionsRevoked?.(assignments.map((a) => a.partition));
+      void this.revoke(assignments);
     }
+  }
+
+  private async revoke(assignments: Assignment[]): Promise<void> {
+    await this.options.onPartitionsRevoked?.(assignments.map((a) => a.partition));
+    this.consumer.unassign();
   }
 
   private async assignAfterRestore(assignments: Assignment[]): Promise<void> {

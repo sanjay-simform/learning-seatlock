@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Snapshots for seatlock.snapshots.v1 (compacted). Two row shapes share the
+// topic, distinguished by envelope type — see .claude/rules/event-sourcing.md
+// and .claude/rules/messaging.md#topic-naming.
+//
+// PartitionSnapshot: one row per (performance_id, partition), key
+// "<performance_id>:<partition>". All performances in a partition are
+// snapshotted together, so every row from one snapshot cycle carries the same
+// offset — restore takes the max across rows defensively.
+//
+// IdempotencyKeysSnapshot: one row per partition, key "idempotency:<partition>"
+// (reserved prefix — never a real performance_id). Carries the writer's
+// recent-idempotency-key LRU so a restored writer doesn't re-decide a command
+// it already answered pre-crash.
+
+message SeatSnapshot {
+  string seat_id = 1;
+  string status = 2;          // "AVAILABLE" | "HELD" -- SeatMapState's SeatStatus
+  string section = 3;
+  string price_tier_id = 4;
+  string hold_id = 5;         // empty when status is AVAILABLE
+}
+
+message PartitionSnapshot {
+  string performance_id = 1;
+  repeated SeatSnapshot seats = 2;
+  int64 offset = 3;           // events.v1 offset this snapshot reflects (inclusive)
+}
+
+message IdempotencyKeysSnapshot {
+  int32 partition = 1;
+  repeated string keys = 2;   // oldest-first insertion order (LRU recency)
+  int64 offset = 3;
+}

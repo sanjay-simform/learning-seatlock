@@ -52,4 +52,22 @@ Record results in the phase's section of `roadmap.md`. Numbers, not adjectives.
 - Never `sleep` to wait for an async effect. Poll a condition with a timeout, or use the
   `./x await-projection` helper.
 - A flaky test is a broken test. Fix the race or delete the test — never retry it.
+
+## Spawning a real service inside a test — gotchas found by actually running this
+
+`kill-the-writer.spec.ts` establishes the pattern (spawn the real binary, poll `/health`, kill,
+restart). Extending it (`apps/projector/test/independent-projections.integration.spec.ts`) surfaced
+three more, not caught by typecheck:
+
+- A test that itself runs under `nx run <project>:test` and then spawns `nx run <project>:serve`
+  must strip `NX_*` env vars before spawning — Nx's recursive-task-invocation guard otherwise
+  refuses the nested `serve` call as if it were an actual loop.
+- Spawn the `nx` binary directly (`node_modules/.bin/nx run <project>:serve`), not `pnpm nx serve
+  ...` — `pnpm` isn't a reliable process-tree root, and `nx`'s own serve executor spawns a further
+  nested worker; signalling only the top-level process can leave that worker orphaned (it keeps
+  answering `/health` with stale config, corrupting the next run). Use `detached: true` and kill
+  the whole process group via the negative pid.
+- A SIGKILLed consumer's group answers `deleteGroups` with "group is not empty" until its
+  `session.timeout.ms` elapses (librdkafka default 45s) — set a short explicit session timeout and
+  retry the delete instead of assuming a kill makes a group immediately deletable.
 - `./x check` = lint + typecheck + unit. Run before every commit.

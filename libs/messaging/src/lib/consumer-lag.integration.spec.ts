@@ -6,10 +6,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AdminClient, KafkaConsumer } from './confluent-kafka.js';
+import { KafkaConsumer } from './confluent-kafka.js';
 import { KafkaProducer } from './kafka-producer.js';
 import { packEnvelope } from './envelope.js';
 import { getConsumerLag } from './consumer-lag.js';
+import { createTopic as createTopicAdmin, deleteTopic as deleteTopicAdmin } from './topic-admin.js';
 import { create } from '@bufbuild/protobuf';
 import { SeedPerformanceSchema } from '@seatlock/contracts';
 
@@ -29,24 +30,11 @@ const topic = `seatlock.test.lag.${testRunId()}`;
 const partition = 0;
 
 function createTopic(): Promise<void> {
-  const admin = AdminClient.create({ 'bootstrap.servers': brokers() });
-  return new Promise((resolve, reject) => {
-    admin.createTopic({ topic, num_partitions: 1, replication_factor: 1 }, (err) => {
-      admin.disconnect();
-      if (err) reject(err);
-      else resolve();
-    });
-  });
+  return createTopicAdmin(brokers(), topic, 1);
 }
 
 function deleteTopic(): Promise<void> {
-  const admin = AdminClient.create({ 'bootstrap.servers': brokers() });
-  return new Promise((resolve) => {
-    admin.deleteTopic(topic, () => {
-      admin.disconnect();
-      resolve();
-    });
-  });
+  return deleteTopicAdmin(brokers(), topic);
 }
 
 function produce(count: number): Promise<void> {

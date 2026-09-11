@@ -1,29 +1,56 @@
+// Two independent Kafka consumer groups, one per read model, so either can be
+// dropped and rebuilt without touching the other -- see
+// docs/specs/phase-3-independent-projections.md. Deliberately NOT Nest's Kafka
+// transport: connectMicroservice() binds every @EventPattern handler in the
+// module to every microservice connection (verified against
+// @nestjs/microservices' nest-microservice.js), which would cross-bind both
+// handlers to both groups. HTTP health stays on plain NestFactory.create().
+
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { MicroserviceOptions, Transport } from '@nestjs/microservices';
-import { EVENTS_TOPIC, consumerGroup } from '@seatlock/messaging';
+import { EVENTS_TOPIC, EventConsumer, consumerGroup, createRedisClient } from '@seatlock/messaging';
+import { createDataSource, seatProjectionRepository } from '@seatlock/persistence';
 import { AppModule } from './app/app.module.js';
+import { createPostgresProjectionHandler } from './app/postgres-projection.js';
+import { createRedisProjectionHandler } from './app/redis-projection.js';
 
 async function bootstrap() {
-  const brokers = [process.env['KAFKA_BROKERS'] ?? 'localhost:19092'];
+  const brokers = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
+
+  const dataSource = createDataSource();
+  await dataSource.initialize();
+  const repo = seatProjectionRepository(dataSource);
+  const redis = createRedisClient();
+
+  // Overridable for integration tests that need a fully private, throwaway
+  // topic on a shared broker (same pattern as KAFKA_BROKERS above) --
+  // production always consumes the real events topic.
+  const topic = process.env['PROJECTOR_EVENTS_TOPIC'] ?? EVENTS_TOPIC;
+
+  const postgresConsumer = new EventConsumer({
+    brokers,
+    groupId: consumerGroup('projector', 'seatmap-postgres'),
+    topic,
+    onMessage: createPostgresProjectionHandler(repo),
+  });
+  const redisConsumer = new EventConsumer({
+    brokers,
+    groupId: consumerGroup('projector', 'seatmap-redis'),
+    topic,
+    onMessage: createRedisProjectionHandler(redis),
+  });
+  await Promise.all([postgresConsumer.start(), redisConsumer.start()]);
+  Logger.log(`projector consuming ${topic} from ${brokers} on two independent groups`);
 
   const app = await NestFactory.create(AppModule);
-  app.connectMicroservice<MicroserviceOptions>({
-    transport: Transport.KAFKA,
-    options: {
-      client: { brokers },
-      consumer: { groupId: consumerGroup('projector', 'seatmap') },
-      subscribe: { fromBeginning: true },
-      // Nest's default parser calls .toString() on every message value unless
-      // told to keep binary -- silently mangling our protobuf-encoded envelope
-      // bytes. Found by actually running this: a real DataView/ArrayBuffer
-      // error at decode time, not a typecheck.
-      parser: { keepBinary: true },
-    },
-  });
 
-  await app.startAllMicroservices();
-  Logger.log(`projector consuming ${EVENTS_TOPIC} from ${brokers.join(',')}`);
+  const shutdown = async () => {
+    await Promise.all([postgresConsumer.stop(), redisConsumer.stop(), dataSource.destroy()]);
+    redis.disconnect();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown());
+  process.on('SIGINT', () => void shutdown());
 
   const port = process.env['PORT'] ?? 3002;
   await app.listen(port);

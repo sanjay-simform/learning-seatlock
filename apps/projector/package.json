@@ -78,9 +78,7 @@
   "dependencies": {
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
-    "@nestjs/microservices": "11.2.3",
     "@nestjs/platform-express": "^11.0.0",
-    "kafkajs": "^2.2.4",
     "reflect-metadata": "^0.2.0",
     "rxjs": "^7.8.0",
     "tslib": "^2.3.0",
@@ -90,6 +88,8 @@
     "@seatlock/seat-map-codec": "workspace:*"
   },
   "devDependencies": {
-    "@nestjs/testing": "^11.0.0"
+    "@nestjs/testing": "^11.0.0",
+    "@seatlock/contracts": "workspace:*",
+    "@seatlock/domain": "workspace:*"
   }
 }

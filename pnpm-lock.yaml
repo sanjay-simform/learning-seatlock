@@ -253,9 +253,6 @@ importers:
       '@nestjs/core':
         specifier: ^11.0.0
         version: 11.2.3(@nestjs/common@11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/microservices@11.2.3)(@nestjs/platform-express@11.2.3)(@nestjs/websockets@11.2.3)(reflect-metadata@0.2.2)(rxjs@7.8.1)
-      '@nestjs/microservices':
-        specifier: 11.2.3
-        version: 11.2.3(@nestjs/common@11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/core@11.2.3)(@nestjs/websockets@11.2.3)(ioredis@6.0.0)(kafkajs@2.2.4)(reflect-metadata@0.2.2)(rxjs@7.8.1)
       '@nestjs/platform-express':
         specifier: ^11.0.0
         version: 11.2.3(@nestjs/common@11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/core@11.2.3)
@@ -271,9 +268,6 @@ importers:
       '@seatlock/seat-map-codec':
         specifier: workspace:*
         version: link:../../libs/seat-map-codec
-      kafkajs:
-        specifier: ^2.2.4
-        version: 2.2.4
       reflect-metadata:
         specifier: ^0.2.0
         version: 0.2.2
@@ -287,6 +281,12 @@ importers:
       '@nestjs/testing':
         specifier: ^11.0.0
         version: 11.2.3(@nestjs/common@11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/core@11.2.3)(@nestjs/microservices@11.2.3)(@nestjs/platform-express@11.2.3)
+      '@seatlock/contracts':
+        specifier: workspace:*
+        version: link:../../libs/contracts
+      '@seatlock/domain':
+        specifier: workspace:*
+        version: link:../../libs/domain
 
   apps/realtime-gateway:
     dependencies:

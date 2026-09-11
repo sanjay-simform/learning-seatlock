@@ -7,7 +7,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 |---|---|---|---|---|
 | 1 | Thin slice | Hold a seat, watch it grey out in another browser tab | Nx, protobuf, Kafka command log, naive single-writer, one projection, Socket.io + Redis adapter | **done, verified** |
 | 2 | Write hardening | Snapshots + recovery | compacted topic, restore-on-assignment, replay, idempotency keys, oversell proof under k6, kill-the-writer | **done except k6 oversell proof** (k6 unavailable in this environment) |
-| 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | **in progress** — lag measurement done; Redis/Postgres still share one consumer group, checkpoints/rebuild-from-zero not built |
+| 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | **done** — lag measurement, independent Postgres/Redis consumer groups, proven rebuild-from-zero. `./x replay <group>` convenience CLI deferred (not blocking) |
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | not started |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | not started |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | not started |
@@ -55,6 +55,29 @@ Bugs found only by running the system (none were caught by typecheck/lint/unit t
 
 All six are documented in `.claude/rules/messaging.md`'s gotchas section so they aren't
 rediscovered per service in later phases.
+
+## Phase 3 — closing notes
+
+Built via a written spec (`docs/specs/phase-3-independent-projections.md`), interactively —
+every architectural decision was confirmed with the user before being implemented, not decided
+unilaterally. Verified against the real stack: live-Kafka integration test
+(`apps/projector/test/independent-projections.integration.spec.ts`), the projector's first-ever.
+
+Findings only surfaced by actually running this (none caught by typecheck):
+1. NestJS's `connectMicroservice()` binds every `@EventPattern` handler in a module to *every*
+   microservice connection — verified by reading `@nestjs/microservices`' own source before
+   building anything, not assumed. Two Kafka connections with two controllers would have
+   cross-bound both handlers to both consumer groups, silently defeating the whole point of
+   splitting them. `apps/projector` now consumes via a new `EventConsumer` primitive in
+   `libs/messaging` directly, joining `apps/seat-writer` as the second exception to Nest's Kafka
+   transport.
+2. A SIGKILLed consumer's group answers `deleteGroups` with "group is not empty" until its
+   `session.timeout.ms` elapses (librdkafka default 45s) — fixed with a short explicit session
+   timeout plus a retrying `deleteConsumerGroup`.
+3. Spawning a real service inside a test has two more gotchas beyond what `kill-the-writer.spec.ts`
+   already established — see `.claude/rules/testing.md`'s new "Spawning a real service inside a
+   test" section (Nx's recursive-task-invocation guard, and `pnpm` not being a reliable
+   process-tree root).
 
 ## Results log
 

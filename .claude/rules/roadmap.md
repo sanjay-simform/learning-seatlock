@@ -6,8 +6,8 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | # | Phase | Delivers | Concepts | Status |
 |---|---|---|---|---|
 | 1 | Thin slice | Hold a seat, watch it grey out in another browser tab | Nx, protobuf, Kafka command log, naive single-writer, one projection, Socket.io + Redis adapter | **done, verified** |
-| 2 | Write hardening | Snapshots + recovery | compacted topic, restore-on-assignment, replay, idempotency keys, oversell proof under k6, kill-the-writer | not started |
-| 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | not started |
+| 2 | Write hardening | Snapshots + recovery | compacted topic, restore-on-assignment, replay, idempotency keys, oversell proof under k6, kill-the-writer | **done except k6 oversell proof** (k6 unavailable in this environment) |
+| 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | **in progress** — lag measurement done; Redis/Postgres still share one consumer group, checkpoints/rebuild-from-zero not built |
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | not started |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | not started |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | not started |

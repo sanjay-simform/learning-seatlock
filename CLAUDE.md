@@ -8,9 +8,10 @@ Nx monorepo, NestJS + one Go service, Next.js frontend.
 
 | | |
 |---|---|
-| Phase | **1 of 9** — thin vertical slice — **complete and verified end to end** |
-| Exists | Nx workspace, 6 services (api-gateway, seat-writer, projector, realtime-gateway) + web, Compose infra, protobuf contracts |
-| Next | Phase 2 — write hardening (snapshots + recovery). Await user approval before starting. |
+| Phase | **3 of 9** — read side — **in progress** (Phase 2 done except the k6 oversell proof; Phase 3's lag-measurement piece merged) |
+| Exists | Nx workspace, 6 services (api-gateway, seat-writer, projector, realtime-gateway) + web, Compose infra, protobuf contracts. Phase 2: snapshot-store, restore-on-assignment replay, idempotency-key dedupe, periodic + revoke-time snapshots (`kill-the-writer` integration test passing). Phase 3: `./x lag` projection-lag measurement (`libs/messaging/consumer-lag.ts`). |
+| Gaps | k6 oversell proof (Task 9 of Phase 2) not yet run — k6 binary unavailable in this environment. `./x up/down/trace/logs/topics/replay` are documented in `./x help` and `.claude/rules/event-sourcing.md` but not implemented — only `map/task/find/callers/body/check/lag` exist. Redis and Postgres are currently ONE projection sharing a single consumer group (`apps/projector/src/app/projection.controller.ts`), not independently resettable — violates `.claude/rules/messaging.md`'s "never share a consumer group between two projections" rule. |
+| Next | Phase 3 continues: split Redis/Postgres into independent projections (own consumer groups), then rebuild-from-zero / checkpoint tooling. |
 
 Phase roadmap: `.claude/rules/roadmap.md`. Update this table at every phase boundary.
 

@@ -9,4 +9,4 @@
 // may still come straight from the package.
 import pkg from '@confluentinc/kafka-javascript';
 
-export const { HighLevelProducer, KafkaConsumer, AdminClient, CODES } = pkg;
+export const { HighLevelProducer, KafkaConsumer, AdminClient, CODES, OffsetSpec } = pkg;

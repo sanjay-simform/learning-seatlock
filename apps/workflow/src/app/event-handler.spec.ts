@@ -35,6 +35,11 @@ describe('event handler', () => {
     const env = unpackEnvelope(publish.mock.calls[0]?.[1].bytes);
     expect(env.type).toBe('seatlock.v1.NotifyEmail');
   });
+  it('warns on a NOT_YET_EXPIRED rejection (stuck-hold signature) and publishes nothing', async () => {
+    const { publish, handler } = setup();
+    await handler(msg({ type: 'HoldExpireRejected', performanceId: 'p', holdId: 'h', reason: 'NOT_YET_EXPIRED' }));
+    expect(publish).not.toHaveBeenCalled();
+  });
   it('ignores everything else', async () => {
     const { publish, handler } = setup();
     await handler(msg({ type: 'HoldExpireRejected', performanceId: 'p', holdId: 'h', reason: 'HOLD_NOT_FOUND' }));

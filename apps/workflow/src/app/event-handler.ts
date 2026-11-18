@@ -41,6 +41,16 @@ export function createEventHandler(queue: WorkQueue): (message: Message) => Prom
         case 'HoldExpired':
           await notify(queue, 'HOLD_EXPIRED', event.performanceId, event.holdId, event.seatIds, meta);
           break;
+        case 'HoldExpireRejected':
+          // The timer fired before the writer's clock saw the hold expire; there is no
+          // re-arm, so the hold stays HELD until something else frees it. Visible here only.
+          if (event.reason === 'NOT_YET_EXPIRED') {
+            log.warn(
+              { performanceId: event.performanceId, holdId: event.holdId, reason: event.reason },
+              'ExpireHold rejected NOT_YET_EXPIRED: hold stays HELD (no re-arm)',
+            );
+          }
+          return;
         default:
           return;
       }
@@ -51,7 +61,7 @@ export function createEventHandler(queue: WorkQueue): (message: Message) => Prom
 
 function notify(
   queue: WorkQueue,
-  kind: string,
+  kind: 'HOLD_PLACED' | 'HOLD_EXPIRED',
   performanceId: string,
   holdId: string,
   seatIds: readonly string[],

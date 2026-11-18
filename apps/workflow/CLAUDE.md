@@ -1,0 +1,25 @@
+# workflow
+
+Stateless hold-lifecycle orchestrator. Arms hold-expiry timers, turns fired timers into
+`ExpireHold` commands, sends notifications (`log` driver only for now).
+
+## Flow
+- Kafka `seatlock.events.v1` (group `seatlock.workflow.holds`, via `EventConsumer`):
+  `SeatsHeld` -> `HoldExpiryTimer` (delayed publish, routing key `hold.expire`) + `NotifyEmail HOLD_PLACED`;
+  `HoldExpired` -> `NotifyEmail HOLD_EXPIRED`. Everything else ignored.
+- RabbitMQ `q.hold.expire` -> `ExpireHold` on `seatlock.commands.v1` (key = performanceId,
+  `causationId` = timer eventId). `q.notify.email` -> log line.
+
+## Boundaries
+Never reads seat state, never writes events. Broker access only via `@seatlock/messaging`.
+Timer delay = `expiresAt - now + 1s` margin (`TIMER_MARGIN_MS`); no re-arm on a NOT_YET_EXPIRED reject.
+
+## Env
+`KAFKA_BROKERS`, `RABBITMQ_URL`, `PORT` (3003), `NOTIFICATION_DRIVER` (only `log`; anything else aborts startup).
+Test-only: `WORK_QUEUE_PREFIX`, `WORKFLOW_EVENTS_TOPIC`, `WORKFLOW_GROUP_PURPOSE`.
+
+## Gotchas
+- Resetting/replaying group `seatlock.workflow.holds` RE-SENDS notifications and re-arms timers
+  (at-least-once; ExpireHold is idempotent in the writer, emails are not). Never reset casually.
+- `timersArmed` on `/health` is a process-local counter, not queue depth.
+- webpack needs the `@confluentinc/kafka-javascript` external (see `webpack.config.js`).

@@ -428,6 +428,46 @@ importers:
         specifier: ^5.0.15
         version: 5.0.15(@types/react@19.2.18)(react@19.2.8)
 
+  apps/workflow:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: ^2.14.1
+        version: 2.14.1
+      '@nestjs/common':
+        specifier: ^11.0.0
+        version: 11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1)
+      '@nestjs/core':
+        specifier: ^11.0.0
+        version: 11.2.3(@nestjs/common@11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/microservices@11.2.3)(@nestjs/platform-express@11.2.3)(@nestjs/websockets@11.2.3)(reflect-metadata@0.2.2)(rxjs@7.8.1)
+      '@nestjs/platform-express':
+        specifier: ^11.0.0
+        version: 11.2.3(@nestjs/common@11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.1))(@nestjs/core@11.2.3)
+      '@seatlock/logging':
+        specifier: workspace:*
+        version: link:../../libs/logging
+      '@seatlock/messaging':
+        specifier: workspace:*
+        version: link:../../libs/messaging
+      '@seatlock/seat-map-codec':
+        specifier: workspace:*
+        version: link:../../libs/seat-map-codec
+      reflect-metadata:
+        specifier: ^0.2.0
+        version: 0.2.2
+      rxjs:
+        specifier: ^7.8.0
+        version: 7.8.1
+      tslib:
+        specifier: ^2.3.0
+        version: 2.8.1
+    devDependencies:
+      '@seatlock/contracts':
+        specifier: workspace:*
+        version: link:../../libs/contracts
+      '@seatlock/domain':
+        specifier: workspace:*
+        version: link:../../libs/domain
+
   libs/contracts:
     dependencies:
       '@bufbuild/protobuf':

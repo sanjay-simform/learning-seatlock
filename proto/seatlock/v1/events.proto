@@ -63,3 +63,25 @@ message SeatsHeldRejected {
   string hold_id = 3;
   RejectionReason reason = 4;
 }
+
+// A hold was converted into a sold reservation (answer to ConfirmReservation).
+message ReservationConfirmed {
+  string performance_id = 1;
+  repeated string seat_ids = 2;
+  string hold_id = 3;
+}
+
+// ConfirmReservation was refused (hold expired, released or unknown). reason is a
+// RejectionReason, typically HOLD_NOT_FOUND. The saga refunds the payment on this.
+message HoldConfirmRejected {
+  string performance_id = 1;
+  string hold_id = 2;
+  RejectionReason reason = 3;
+}
+
+// A performance was cancelled; seat_ids are the seats that were held or sold at that moment.
+// The saga refunds every order that owns one of them.
+message PerformanceCancelled {
+  string performance_id = 1;
+  repeated string seat_ids = 2;
+}

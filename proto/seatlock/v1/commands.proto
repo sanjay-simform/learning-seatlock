@@ -36,3 +36,18 @@ message ExpireHold {
   string hold_id = 2;
   int64 now_ms = 3;            // workflow's clock at fire time — the aggregate has no clock
 }
+
+// Turn a live hold into a sold reservation. Sent by workflow after payment succeeds.
+// seat_writer answers with ReservationConfirmed or HoldConfirmRejected.
+message ConfirmReservation {
+  string performance_id = 1;
+  string hold_id = 2;
+  int64 requested_at_ms = 3;   // workflow's clock — domain maps it to nowMs; the aggregate has no clock
+}
+
+// Cancel a performance: every non-available seat is released/voided. Operator-issued.
+// seat_writer answers with PerformanceCancelled; saga refunds follow from that event.
+message CancelPerformance {
+  string performance_id = 1;
+  int64 requested_at_ms = 2;
+}

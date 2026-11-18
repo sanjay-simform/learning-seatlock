@@ -1,0 +1,140 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Checkout saga messages. Commands (saga inputs) are sent to the workflow service and are
+// imperative; events are past-tense facts the saga machine emits, one per state change.
+// All carry order_id (saga/aggregate id) and performance_id (partition key).
+// Field numbers are append-only (see .claude/rules/event-sourcing.md).
+
+// ---- saga commands ----
+
+// Begin checkout for a live hold. Sent by api-gateway.
+message StartCheckout {
+  string order_id = 1;
+  string performance_id = 2;
+  string hold_id = 3;
+  string payment_token = 4;
+  int64 amount_cents = 5;
+}
+
+// PSP charge outcome, sent by the PSP worker. outcome: "SUCCEEDED" | "DECLINED".
+message PaymentResult {
+  string order_id = 1;
+  string performance_id = 2;
+  string payment_id = 3;
+  string outcome = 4;
+}
+
+// PSP refund outcome, sent by the PSP worker. outcome: "SUCCEEDED" | "NOT_CHARGED".
+message RefundResult {
+  string order_id = 1;
+  string performance_id = 2;
+  string refund_id = 3;
+  string outcome = 4;
+}
+
+// A delayed timer fired without a PaymentResult for this attempt.
+message PaymentTimeoutElapsed {
+  string order_id = 1;
+  string performance_id = 2;
+  int32 attempt = 3;
+}
+
+// A refund task was dead-lettered; the order's refund is stuck. Sent by the DLQ handler.
+message RefundGaveUp {
+  string order_id = 1;
+  string performance_id = 2;
+}
+
+// ---- saga events ----
+
+message CheckoutStarted {
+  string order_id = 1;
+  string performance_id = 2;
+  string hold_id = 3;
+  string payment_token = 4;
+  int64 amount_cents = 5;
+}
+
+// A charge task was issued for this attempt (1-based).
+message PaymentRequested {
+  string order_id = 1;
+  string performance_id = 2;
+  string payment_id = 3;
+  int32 attempt = 4;
+}
+
+message PaymentSucceeded {
+  string order_id = 1;
+  string performance_id = 2;
+  string payment_id = 3;
+}
+
+message PaymentFailed {
+  string order_id = 1;
+  string performance_id = 2;
+  string reason = 3;
+}
+
+// No result arrived in time on the final attempt; whether money moved is unknown.
+message PaymentUnknown {
+  string order_id = 1;
+  string performance_id = 2;
+}
+
+// Payment is settled; ask seat_writer to confirm the hold (ConfirmReservation).
+message ConfirmRequested {
+  string order_id = 1;
+  string performance_id = 2;
+  string hold_id = 3;
+}
+
+message OrderConfirmed {
+  string order_id = 1;
+  string performance_id = 2;
+}
+
+// reason: "PAYMENT_UNKNOWN" | "HOLD_LOST" | "PERFORMANCE_CANCELLED".
+message RefundRequested {
+  string order_id = 1;
+  string performance_id = 2;
+  string refund_id = 3;
+  string reason = 4;
+}
+
+message OrderRefunded {
+  string order_id = 1;
+  string performance_id = 2;
+  string refund_id = 3;
+}
+
+// Refund could not be completed (dead-lettered); needs an operator.
+message RefundStuck {
+  string order_id = 1;
+  string performance_id = 2;
+}
+
+// Terminal: the order failed without payment being taken (e.g. declined).
+message OrderFailed {
+  string order_id = 1;
+  string performance_id = 2;
+  string reason = 3;
+}
+
+// ---- PSP tasks (RabbitMQ, routing keys decided with the work queues) ----
+
+message ChargeTask {
+  string order_id = 1;
+  string performance_id = 2;
+  string payment_id = 3;
+  string payment_token = 4;
+  int64 amount_cents = 5;
+}
+
+message RefundTask {
+  string order_id = 1;
+  string performance_id = 2;
+  string refund_id = 3;
+  string payment_id = 4;
+}

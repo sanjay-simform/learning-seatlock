@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file seatlock/v1/events.proto.
  */
 export const file_seatlock_v1_events: GenFile = /*@__PURE__*/
-  fileDesc("ChhzZWF0bG9jay92MS9ldmVudHMucHJvdG8SC3NlYXRsb2NrLnYxIlAKEVBlcmZvcm1hbmNlU2VlZGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZiJfChdQZXJmb3JtYW5jZVNlZWRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIsCgZyZWFzb24YAiABKA4yHC5zZWF0bG9jay52MS5SZWplY3Rpb25SZWFzb24icQoJU2VhdHNIZWxkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSEgoKaGVsZF9hdF9tcxgEIAEoAxIVCg1leHBpcmVzX2F0X21zGAUgASgDIkgKC0hvbGRFeHBpcmVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkiawoSSG9sZEV4cGlyZVJlamVjdGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEg8KB2hvbGRfaWQYAiABKAkSLAoGcmVhc29uGAMgASgOMhwuc2VhdGxvY2sudjEuUmVqZWN0aW9uUmVhc29uInwKEVNlYXRzSGVsZFJlamVjdGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSLAoGcmVhc29uGAQgASgOMhwuc2VhdGxvY2sudjEuUmVqZWN0aW9uUmVhc29uKvsBCg9SZWplY3Rpb25SZWFzb24SIAocUkVKRUNUSU9OX1JFQVNPTl9VTlNQRUNJRklFRBAAEicKI1JFSkVDVElPTl9SRUFTT05fU0VBVF9OT1RfQVZBSUxBQkxFEAESIQodUkVKRUNUSU9OX1JFQVNPTl9TRUFUX1VOS05PV04QAhIvCitSRUpFQ1RJT05fUkVBU09OX1BFUkZPUk1BTkNFX0FMUkVBRFlfU0VFREVEEAMSIwofUkVKRUNUSU9OX1JFQVNPTl9IT0xEX05PVF9GT1VORBAEEiQKIFJFSkVDVElPTl9SRUFTT05fTk9UX1lFVF9FWFBJUkVEEAViBnByb3RvMw", [file_seatlock_v1_catalog]);
+  fileDesc("ChhzZWF0bG9jay92MS9ldmVudHMucHJvdG8SC3NlYXRsb2NrLnYxIlAKEVBlcmZvcm1hbmNlU2VlZGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZiJfChdQZXJmb3JtYW5jZVNlZWRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIsCgZyZWFzb24YAiABKA4yHC5zZWF0bG9jay52MS5SZWplY3Rpb25SZWFzb24icQoJU2VhdHNIZWxkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSEgoKaGVsZF9hdF9tcxgEIAEoAxIVCg1leHBpcmVzX2F0X21zGAUgASgDIkgKC0hvbGRFeHBpcmVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkiawoSSG9sZEV4cGlyZVJlamVjdGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEg8KB2hvbGRfaWQYAiABKAkSLAoGcmVhc29uGAMgASgOMhwuc2VhdGxvY2sudjEuUmVqZWN0aW9uUmVhc29uInwKEVNlYXRzSGVsZFJlamVjdGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSLAoGcmVhc29uGAQgASgOMhwuc2VhdGxvY2sudjEuUmVqZWN0aW9uUmVhc29uIlEKFFJlc2VydmF0aW9uQ29uZmlybWVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkibAoTSG9sZENvbmZpcm1SZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIPCgdob2xkX2lkGAIgASgJEiwKBnJlYXNvbhgDIAEoDjIcLnNlYXRsb2NrLnYxLlJlamVjdGlvblJlYXNvbiJAChRQZXJmb3JtYW5jZUNhbmNlbGxlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCSr7AQoPUmVqZWN0aW9uUmVhc29uEiAKHFJFSkVDVElPTl9SRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUpFQ1RJT05fUkVBU09OX1NFQVRfTk9UX0FWQUlMQUJMRRABEiEKHVJFSkVDVElPTl9SRUFTT05fU0VBVF9VTktOT1dOEAISLworUkVKRUNUSU9OX1JFQVNPTl9QRVJGT1JNQU5DRV9BTFJFQURZX1NFRURFRBADEiMKH1JFSkVDVElPTl9SRUFTT05fSE9MRF9OT1RfRk9VTkQQBBIkCiBSRUpFQ1RJT05fUkVBU09OX05PVF9ZRVRfRVhQSVJFRBAFYgZwcm90bzM", [file_seatlock_v1_catalog]);
 
 /**
  * A performance's seat catalog was established. The first event in every
@@ -196,6 +196,90 @@ export type SeatsHeldRejected = Message<"seatlock.v1.SeatsHeldRejected"> & {
  */
 export const SeatsHeldRejectedSchema: GenMessage<SeatsHeldRejected> = /*@__PURE__*/
   messageDesc(file_seatlock_v1_events, 5);
+
+/**
+ * A hold was converted into a sold reservation (answer to ConfirmReservation).
+ *
+ * @generated from message seatlock.v1.ReservationConfirmed
+ */
+export type ReservationConfirmed = Message<"seatlock.v1.ReservationConfirmed"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: repeated string seat_ids = 2;
+   */
+  seatIds: string[];
+
+  /**
+   * @generated from field: string hold_id = 3;
+   */
+  holdId: string;
+};
+
+/**
+ * Describes the message seatlock.v1.ReservationConfirmed.
+ * Use `create(ReservationConfirmedSchema)` to create a new message.
+ */
+export const ReservationConfirmedSchema: GenMessage<ReservationConfirmed> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 6);
+
+/**
+ * ConfirmReservation was refused (hold expired, released or unknown). reason is a
+ * RejectionReason, typically HOLD_NOT_FOUND. The saga refunds the payment on this.
+ *
+ * @generated from message seatlock.v1.HoldConfirmRejected
+ */
+export type HoldConfirmRejected = Message<"seatlock.v1.HoldConfirmRejected"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: string hold_id = 2;
+   */
+  holdId: string;
+
+  /**
+   * @generated from field: seatlock.v1.RejectionReason reason = 3;
+   */
+  reason: RejectionReason;
+};
+
+/**
+ * Describes the message seatlock.v1.HoldConfirmRejected.
+ * Use `create(HoldConfirmRejectedSchema)` to create a new message.
+ */
+export const HoldConfirmRejectedSchema: GenMessage<HoldConfirmRejected> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 7);
+
+/**
+ * A performance was cancelled; seat_ids are the seats that were held or sold at that moment.
+ * The saga refunds every order that owns one of them.
+ *
+ * @generated from message seatlock.v1.PerformanceCancelled
+ */
+export type PerformanceCancelled = Message<"seatlock.v1.PerformanceCancelled"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: repeated string seat_ids = 2;
+   */
+  seatIds: string[];
+};
+
+/**
+ * Describes the message seatlock.v1.PerformanceCancelled.
+ * Use `create(PerformanceCancelledSchema)` to create a new message.
+ */
+export const PerformanceCancelledSchema: GenMessage<PerformanceCancelled> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 8);
 
 /**
  * A hold was refused. Not an error — a normal, expected outcome under contention.

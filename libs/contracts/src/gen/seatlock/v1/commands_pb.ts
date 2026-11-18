@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file seatlock/v1/commands.proto.
  */
 export const file_seatlock_v1_commands: GenFile = /*@__PURE__*/
-  fileDesc("ChpzZWF0bG9jay92MS9jb21tYW5kcy5wcm90bxILc2VhdGxvY2sudjEiZwoPU2VlZFBlcmZvcm1hbmNlEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZhIXCg9yZXF1ZXN0ZWRfYXRfbXMYAyABKAMijQEKCUhvbGRTZWF0cxIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCRIPCgdob2xkX2lkGAMgASgJEhcKD2lkZW1wb3RlbmN5X2tleRgEIAEoCRIXCg9yZXF1ZXN0ZWRfYXRfbXMYBSABKAMSEwoLdHRsX3NlY29uZHMYBiABKAUiRQoKRXhwaXJlSG9sZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIPCgdob2xkX2lkGAIgASgJEg4KBm5vd19tcxgDIAEoA2IGcHJvdG8z", [file_seatlock_v1_catalog]);
+  fileDesc("ChpzZWF0bG9jay92MS9jb21tYW5kcy5wcm90bxILc2VhdGxvY2sudjEiZwoPU2VlZFBlcmZvcm1hbmNlEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZhIXCg9yZXF1ZXN0ZWRfYXRfbXMYAyABKAMijQEKCUhvbGRTZWF0cxIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCRIPCgdob2xkX2lkGAMgASgJEhcKD2lkZW1wb3RlbmN5X2tleRgEIAEoCRIXCg9yZXF1ZXN0ZWRfYXRfbXMYBSABKAMSEwoLdHRsX3NlY29uZHMYBiABKAUiRQoKRXhwaXJlSG9sZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIPCgdob2xkX2lkGAIgASgJEg4KBm5vd19tcxgDIAEoAyJWChJDb25maXJtUmVzZXJ2YXRpb24SFgoOcGVyZm9ybWFuY2VfaWQYASABKAkSDwoHaG9sZF9pZBgCIAEoCRIXCg9yZXF1ZXN0ZWRfYXRfbXMYAyABKAMiRAoRQ2FuY2VsUGVyZm9ybWFuY2USFgoOcGVyZm9ybWFuY2VfaWQYASABKAkSFwoPcmVxdWVzdGVkX2F0X21zGAIgASgDYgZwcm90bzM", [file_seatlock_v1_catalog]);
 
 /**
  * Define a performance's seat catalog. Must be the first command for a
@@ -128,4 +128,61 @@ export type ExpireHold = Message<"seatlock.v1.ExpireHold"> & {
  */
 export const ExpireHoldSchema: GenMessage<ExpireHold> = /*@__PURE__*/
   messageDesc(file_seatlock_v1_commands, 2);
+
+/**
+ * Turn a live hold into a sold reservation. Sent by workflow after payment succeeds.
+ * seat_writer answers with ReservationConfirmed or HoldConfirmRejected.
+ *
+ * @generated from message seatlock.v1.ConfirmReservation
+ */
+export type ConfirmReservation = Message<"seatlock.v1.ConfirmReservation"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: string hold_id = 2;
+   */
+  holdId: string;
+
+  /**
+   * workflow's clock — domain maps it to nowMs; the aggregate has no clock
+   *
+   * @generated from field: int64 requested_at_ms = 3;
+   */
+  requestedAtMs: bigint;
+};
+
+/**
+ * Describes the message seatlock.v1.ConfirmReservation.
+ * Use `create(ConfirmReservationSchema)` to create a new message.
+ */
+export const ConfirmReservationSchema: GenMessage<ConfirmReservation> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_commands, 3);
+
+/**
+ * Cancel a performance: every non-available seat is released/voided. Operator-issued.
+ * seat_writer answers with PerformanceCancelled; saga refunds follow from that event.
+ *
+ * @generated from message seatlock.v1.CancelPerformance
+ */
+export type CancelPerformance = Message<"seatlock.v1.CancelPerformance"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: int64 requested_at_ms = 2;
+   */
+  requestedAtMs: bigint;
+};
+
+/**
+ * Describes the message seatlock.v1.CancelPerformance.
+ * Use `create(CancelPerformanceSchema)` to create a new message.
+ */
+export const CancelPerformanceSchema: GenMessage<CancelPerformance> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_commands, 4);
 

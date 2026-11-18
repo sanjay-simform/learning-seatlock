@@ -107,6 +107,13 @@ route and log without deserializing the payload.
   is being appended to: `disconnect()` never called back. `replayPartitionToEnd` uses batch
   `consume(n, cb)` bounded by the target watermark instead.
 
+- **Multi-topic `PartitionedCommandConsumer` (`topics: [...]`) owns partition NUMBERS.** Under the
+  eager `range` assignor (now set explicitly — librdkafka's default is `range,roundrobin`) one
+  assign/revoke callback carries every topic's partitions in one batch, and partition p of
+  same-count topics goes to one member. So restore/revoke dedupe by number. Proven live (two
+  topics, two members); a per-(topic,partition) restore fails that spec. Never switch this group
+  to `cooperative-sticky` without incremental assign handling.
+
 ## Consumer rules
 
 - **Manual offset commit only** in `seat-writer` (commit after state mutation + event append).

@@ -16,6 +16,14 @@
 // "offset committed before effect" from happening — see the concurrency-auditor.
 // Revoke is symmetric: `onPartitionsRevoked` is awaited before `unassign()`, so
 // a snapshot write started on revoke completes before the partition is released (Phase 2).
+//
+// Multi-topic (`topics`, Phase 5 workflow): ownership is per partition NUMBER. The
+// range assignor gives partition p of every subscribed topic with the same
+// partition count to the same member, and under EAGER rebalancing each assign /
+// revoke callback carries the member's whole assignment across all topics in one
+// batch -- so restorePartition(p) runs once per number before any topic's p is
+// assigned, and onPartitionsRevoked gets each number once. Proven by
+// partitioned-command-consumer.integration.spec.ts (two topics, two members).
 
 import type {
   Assignment,
@@ -27,18 +35,31 @@ import type {
 } from '@confluentinc/kafka-javascript';
 import { CODES, KafkaConsumer } from './confluent-kafka.js';
 
+const BATCH_SIZE = 100;
+// Bounds both the latency of a quiet topic (a batch returns on timeout) and how
+// long stop() waits for the in-flight consume() to come back.
+const CONSUME_TIMEOUT_MS = 100;
+
 export interface PartitionedCommandConsumerOptions {
   readonly brokers: string;
   readonly groupId: string;
-  readonly topic: string;
-  /** Runs once per newly-assigned partition, before the assignment takes effect.
+  /** Exactly one of `topic` / `topics`. Every topic in `topics` must have the
+   *  same partition count, or partition p's topics are not co-assigned. */
+  readonly topic?: string;
+  readonly topics?: readonly string[];
+  /** Runs once per newly-assigned partition NUMBER (across all topics), before the assignment takes effect.
    *  Typically rebuilds in-memory state by replaying the events topic. */
   readonly restorePartition: (partition: number) => Promise<void>;
-  /** Handle one command. Only throw for an infrastructure failure — the offset
+  /** Handle one command (`message.topic` says which topic). Only throw for an infrastructure failure — the offset
    *  is not committed and the message will be redelivered. A business rejection
    *  is a normal decide() outcome, not a throw. */
   readonly onMessage: (message: Message) => Promise<void>;
+  /** Each revoked partition NUMBER once, however many topics it spans. */
   readonly onPartitionsRevoked?: (partitions: readonly number[]) => void | Promise<void>;
+}
+
+function partitionNumbers(assignments: readonly Assignment[]): number[] {
+  return [...new Set(assignments.map((a) => a.partition))];
 }
 
 export class PartitionedCommandConsumer {
@@ -52,8 +73,15 @@ export class PartitionedCommandConsumer {
   private processingChain: Promise<void> = Promise.resolve();
   private revoking: Promise<void> = Promise.resolve();
   private stopping = false;
+  private pumping: Promise<void> = Promise.resolve();
+  private readonly topics: string[];
 
   constructor(private readonly options: PartitionedCommandConsumerOptions) {
+    const { topic, topics } = options;
+    if ((topic === undefined) === (topics === undefined) || (topics !== undefined && topics.length === 0)) {
+      throw new Error('PartitionedCommandConsumer: pass exactly one of `topic` or a non-empty `topics`');
+    }
+    this.topics = topic !== undefined ? [topic] : [...new Set(topics)];
     const topicConfig: ConsumerTopicConfig = { 'auto.offset.reset': 'earliest' };
     const globalConfig: ConsumerGlobalConfig = {
       'bootstrap.servers': options.brokers,
@@ -73,6 +101,10 @@ export class PartitionedCommandConsumer {
       'session.timeout.ms': 6_000,
       // Kafka's guidance: at most 1/3 of the session timeout (default 3s is 1/2).
       'heartbeat.interval.ms': 2_000,
+      // Explicit, not librdkafka's 'range,roundrobin' default: range is what
+      // co-assigns partition p of every topic to one member, and an eager
+      // strategy is what the one-batch assign/revoke handling below assumes.
+      'partition.assignment.strategy': 'range',
       rebalance_cb: (err: LibrdKafkaError, assignments: Assignment[]) =>
         this.onRebalance(err, assignments),
     };
@@ -86,11 +118,28 @@ export class PartitionedCommandConsumer {
       this.consumer.connect();
     });
 
-    this.consumer.subscribe([this.options.topic]);
-    this.consumer.on('data', (message: Message) => {
-      this.enqueue(message);
+    this.consumer.subscribe(this.topics);
+    this.consumer.setDefaultConsumeTimeout(CONSUME_TIMEOUT_MS);
+    this.pumping = this.pump();
+    this.pumping.catch((err: unknown) => {
+      // eslint-disable-next-line no-console
+      console.error('[PartitionedCommandConsumer] fatal: consume failed', err);
+      process.exit(1);
     });
-    this.consumer.consume();
+  }
+
+  /** Batch consume, one call in flight -- NOT flowing mode ('data' + consume()).
+   *  Disconnecting a flowing consumer while its partition keeps receiving appends
+   *  hung (replay-partition.ts) or killed the process natively (stop() under live
+   *  appends). Here stop() sets `stopping`, awaits the last consume callback, and
+   *  only then disconnects, so no fetch is ever in flight at close. */
+  private async pump(): Promise<void> {
+    while (!this.stopping) {
+      const messages = await new Promise<Message[]>((resolve, reject) =>
+        this.consumer.consume(BATCH_SIZE, (err, batch) => (err ? reject(err) : resolve(batch))),
+      );
+      for (const message of messages) this.enqueue(message);
+    }
   }
 
   /** Graceful leave: finish the in-flight command, then disconnect. librdkafka's
@@ -100,6 +149,7 @@ export class PartitionedCommandConsumer {
    *  restarted writer is assigned at once instead of after the session timeout. */
   async stop(): Promise<void> {
     this.stopping = true; // later deliveries stay uncommitted -> redelivered to the next owner
+    await this.pumping; // last consume() returned: nothing in flight at disconnect
     await this.processingChain;
     await new Promise<void>((resolve) => this.consumer.disconnect(() => resolve()));
     await this.revoking;
@@ -145,7 +195,7 @@ export class PartitionedCommandConsumer {
   }
 
   private async revoke(assignments: Assignment[]): Promise<void> {
-    await this.options.onPartitionsRevoked?.(assignments.map((a) => a.partition));
+    await this.options.onPartitionsRevoked?.(partitionNumbers(assignments));
     this.consumer.unassign();
   }
 
@@ -153,8 +203,10 @@ export class PartitionedCommandConsumer {
     // Sequential on purpose: keeps restore load predictable and the logs readable.
     // Parallelizing is safe (each partition's state is independent) if startup
     // time on many partitions ever becomes the bottleneck.
-    for (const assignment of assignments) {
-      await this.options.restorePartition(assignment.partition);
+    // Per partition NUMBER: with several topics, p appears once per topic here,
+    // and every topic's p stays unassigned (undeliverable) until all restores finish.
+    for (const partition of partitionNumbers(assignments)) {
+      await this.options.restorePartition(partition);
     }
     if (this.stopping) return; // stop() raced the restore: nothing to serve, assign() after close throws
     this.consumer.assign(assignments);

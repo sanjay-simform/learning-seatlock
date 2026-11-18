@@ -46,9 +46,21 @@ partition revoked
 Until a partition is READY, commands for it are **not** processed — the writer pauses that
 partition rather than acting on incomplete state. Serving stale state would allow oversell.
 
-Snapshot = `{ partition, offset, seats: {seatId: {status, holdId, expiresAt}} }`, written every
+Snapshot = `{ partition, offset, seats: {seatId: {status, holdId, expiresAtMs}} }`, written every
 N commands (default 500) and on revoke. Snapshot writes are idempotent; the compacted topic keeps
 only the newest per key.
+
+## Hold TTL and expiry
+
+- `HoldSeats.ttlSeconds` (optional) -> `SeatsHeld.expiresAtMs` = command `now` + ttl (aggregate stays
+  pure; api-gateway sets `ttlSeconds` from `HOLD_TTL_SECONDS`, default 300). Snapshots persist
+  per-seat `expiresAtMs`.
+- `ExpireHold { performanceId, holdId, now }` is issued by `workflow` when its RabbitMQ timer fires.
+  `decide` -> `HoldExpired { seatIds, holdId }` iff the hold exists and `now >= expiresAtMs`; else
+  `HoldExpireRejected { holdId, reason }`, reason `HOLD_NOT_FOUND` | `NOT_YET_EXPIRED`.
+  Duplicate/late timers are therefore harmless; `workflow` never inspects seat state.
+- `ExpireHold` is not in the writer's idempotency cache (that key extraction is `HoldSeats`-only);
+  `decide` itself is idempotent.
 
 ## Idempotency
 

@@ -82,3 +82,16 @@ profile. Update `.claude/rules/infra.md` pins and `.env.example` (`RABBITMQ_URL`
   `NOT_YET_EXPIRED` rejections. Mitigation: `workflow` sets delay slightly past `expires_at`
   (small fixed margin); a rejected expiry is logged, not retried, since the hold stays held until
   a later trigger — decide in the plan whether to re-arm once.
+
+## Deviations from this design (as built)
+
+- **ExpireHold is not in the idempotency cache.** Section 1 said it would be. The cache key
+  extraction is `HoldSeats`-only; it is unnecessary because `decide` is already idempotent: a
+  duplicate `ExpireHold` yields `HoldExpireRejected(HOLD_NOT_FOUND)`.
+- **Timer margin decided:** delay = `max(0, expiresAtMs - now) + 1000ms`. A `NOT_YET_EXPIRED`
+  rejection is logged and NOT re-armed (resolves the open item above).
+- **Delayed exchange `x-delayed-type: direct`, not `topic`.** With `topic`, RabbitMQ 4.2.9 + delayed
+  plugin 4.2.0 delivers nothing (`NO_ROUTE`, verified by two people). All bindings are exact
+  routing keys, so `direct` is equivalent.
+- **Image pinned `rabbitmq:4.2.9-management-alpine` + plugin 4.2.0** (sha256-verified); the plugin has
+  no 4.3/4.4 release, so the base was pinned to the matching 4.2.x minor.

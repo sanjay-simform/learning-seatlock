@@ -8,7 +8,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 1 | Thin slice | Hold a seat, watch it grey out in another browser tab | Nx, protobuf, Kafka command log, naive single-writer, one projection, Socket.io + Redis adapter | **done, verified** |
 | 2 | Write hardening | Snapshots + recovery | compacted topic, restore-on-assignment, replay, idempotency keys, oversell proof under k6, kill-the-writer | **done except k6 oversell proof** (k6 unavailable in this environment) |
 | 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | **done** — lag measurement, independent Postgres/Redis consumer groups, proven rebuild-from-zero. `./x replay <group>` convenience CLI deferred (not blocking) |
-| 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | not started |
+| 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | **built, final smoke pending** — `WorkQueue` (topology/retry/DLQ), `workflow` service, hold TTL + `ExpireHold`, `./x dlq`; e2e expiry test passing |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | not started |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | not started |
 | 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | not started |
@@ -78,6 +78,30 @@ Findings only surfaced by actually running this (none caught by typecheck):
    already established — see `.claude/rules/testing.md`'s new "Spawning a real service inside a
    test" section (Nx's recursive-task-invocation guard, and `pnpm` not being a reliable
    process-tree root).
+
+## Phase 4 — closing notes
+
+Spec: `docs/superpowers/specs/2026-11-18-phase4-work-queues-design.md` (incl. deviations).
+
+Findings only surfaced by actually running this (none caught by typecheck):
+1. The delayed-message exchange with `x-delayed-type: topic` routes nothing on RabbitMQ 4.2.9 +
+   plugin 4.2.0 (`NO_ROUTE`); fixed by `direct`.
+2. `libs/contracts/src/index.ts` never exported `work_pb`, so the new work-queue messages were
+   unreachable from other libs.
+3. The events topic had no infinite retention, so dev events were being silently deleted. Fixed in
+   `ensureTopics` (events `-1`, commands explicit 7d); existing topics were reset with user approval.
+4. `replayPartitionToEnd` hung when asked to replay below the log-start offset; now rejects loudly.
+5. `./x dlq` verified against the real broker: dead letter listed (`retries=3 reason=rejected`),
+   `requeue notify.email` -> `requeued 1`, then empty.
+
+OPEN, parked (not fixed):
+- `replayPartitionToEnd` can hang if `consumer.disconnect()` never calls back under concurrent
+  appends (seat-writer restore uses it).
+- seat-writer takes up to 45s to become READY after SIGKILL (no short `session.timeout.ms`).
+- A rejected restore is an unhandled rejection visible on stderr only.
+- `ensureTopics` cannot alter existing topics (client has no `alterConfigs`).
+- `EventConsumer.stop()` does not drain in-flight handlers.
+- The Phase 2 k6 oversell proof is still not run.
 
 ## Results log
 

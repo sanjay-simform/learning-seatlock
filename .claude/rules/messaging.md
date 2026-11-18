@@ -23,6 +23,10 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.snapshots.v1` | `performanceId:partition` | 6 (dev) | **compacted** |
 | `seatlock.telemetry.v1` | `sessionId` | 3 (dev) | 1h |
 
+Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
+commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the
+client has no `alterConfigs`), so a topic created earlier with broker defaults must be recreated.
+
 Partition count must match across `commands`/`events`/`snapshots` — the writer's state is
 per-partition, so a mismatch silently corrupts recovery.
 
@@ -95,17 +99,26 @@ route and log without deserializing the payload.
 
 ## RabbitMQ topology
 
-Declared once at boot by an amqplib bootstrap in `libs/messaging` (Nest's RMQ transport cannot
-declare exchanges/DLX). Nest `@EventPattern` consumers then bind to the pre-declared queues.
+Declared idempotently by `WorkQueue.connect(queues)` (amqplib, `libs/messaging`; Nest's RMQ
+transport cannot declare exchanges/DLX). Implemented queues: `hold.expire`, `notify.email`.
 
 ```
-seatlock.work (topic exchange)
-  ├─ notify.email      → q.notify.email      (dlx → seatlock.dlx)
-  ├─ notify.push       → q.notify.push       (dlx → seatlock.dlx)
-  ├─ ticket.issue      → q.ticket.issue      (dlx → seatlock.dlx)
-  └─ webhook.deliver   → q.webhook.deliver   (dlx → seatlock.dlx)
-seatlock.delayed (x-delayed-message) → retries with backoff
-seatlock.dlx (topic) → q.dlq.<name>  — inspect with ./x dlq
+seatlock.work    (topic)                  key <k> -> q.<k>
+seatlock.delayed (x-delayed-message, x-delayed-type direct)   key <k> -> q.<k>
+seatlock.dlx     (topic)                  key dlq.<k> -> q.dlq.<k>
+q.<k> : durable, x-dead-letter-exchange=seatlock.dlx, x-dead-letter-routing-key=dlq.<k>
 ```
+
+- Retry: a failing handler republishes the message to `seatlock.delayed` with `x-delay` from
+  `RETRY_DELAYS_MS = [1000, 5000, 30000]` and header `x-retry-count` + 1, then acks the original.
+  Once the delays are exhausted it is `nack(requeue=false)` -> DLX -> `q.dlq.<k>`
+  (broker adds `x-death`; reason `rejected`).
+- `messageId` is preserved across retries and requeue.
+- `WORK_QUEUE_PREFIX` is test-only: prefixes every exchange/queue so integration runs are isolated
+  and `destroyTopologyAndClose()` is a prefix-scoped drop. Production names are unprefixed.
+- Inspect/requeue dead letters with `./x dlq` (first 20 per queue: messageId, retries, first
+  `x-death` reason) and `./x dlq requeue <hold.expire|notify.email>` (resets retry count,
+  republishes to `seatlock.work`, prints the count).
+- A closed publish/consumer channel or connection is fatal (`process.exit(1)`), not retried.
 
 `prefetch` is the backpressure knob. Default 10. Tune per queue, never globally.

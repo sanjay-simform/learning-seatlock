@@ -61,6 +61,15 @@ route and log without deserializing the payload.
   `@nestjs/core` (v11), and it fails at runtime (`Cannot find module
   '.../@nestjs/common/internal'`) with no typecheck error.
 
+- **Delayed-message exchange with `x-delayed-type: topic` routes nothing** on RabbitMQ 4.2.9 +
+  `rabbitmq_delayed_message_exchange` 4.2.0 — publishes (delayed or not) come back `NO_ROUTE` even
+  to exact-match bindings. `direct` and `fanout` work. `WorkQueue` declares `seatlock.delayed` with
+  `x-delayed-type: direct` (every binding is an exact routing key, so it's equivalent). Re-probe
+  before switching back to `topic` after a broker/plugin upgrade.
+- **amqplib 2.x ships its own typings** (`exports.types` → `index.d.ts`); `@types/amqplib` is not
+  installed. Named `import { connect } from 'amqplib'` works under native Node ESM and vitest, and
+  the projector webpack build bundles it with no warnings (no `externals` entry).
+
 ## Consumer rules
 
 - **Manual offset commit only** in `seat-writer` (commit after state mutation + event append).

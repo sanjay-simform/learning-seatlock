@@ -1,0 +1,130 @@
+// Live-RabbitMQ integration spec (needs `./x up queues` / compose `queues` profile).
+// Every test declares its own prefix-scoped topology and drops it in afterEach.
+
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
+import { create } from '@bufbuild/protobuf';
+import { NotifyEmailSchema } from '@seatlock/contracts';
+import { packEnvelope } from './envelope.js';
+import { WorkQueue, topology } from './work-queue.js';
+
+const meta = { correlationId: 'c', causationId: 'c' };
+const task = () =>
+  packEnvelope(
+    NotifyEmailSchema,
+    create(NotifyEmailSchema, { kind: 'HOLD_PLACED', performanceId: 'p', holdId: 'h' }),
+    meta,
+  );
+
+async function waitFor<T>(
+  fn: () => T | undefined | Promise<T | undefined>,
+  timeoutMs = 10_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined) return v;
+    if (Date.now() > deadline) throw new Error('waitFor timed out');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+describe('WorkQueue (live RabbitMQ)', () => {
+  const opened: WorkQueue[] = [];
+  const open = async () => {
+    const prefix = `t-${process.env['TEST_RUN_ID'] ?? 'local'}-${randomUUID().slice(0, 6)}.`;
+    const wq = new WorkQueue({ prefix, retryDelaysMs: [50, 50, 50] });
+    const t = topology(prefix);
+    await wq.connect([t.queues.notifyEmail]);
+    opened.push(wq);
+    return { wq, t };
+  };
+  afterEach(async () => {
+    await Promise.all(opened.splice(0).map((w) => w.destroyTopologyAndClose()));
+  });
+
+  it('connect() is idempotent: re-declaring identical topology does not error', async () => {
+    const { t } = await open();
+    const again = new WorkQueue({ prefix: t.work.slice(0, -'seatlock.work'.length) });
+    await again.connect([t.queues.notifyEmail]);
+    await again.close();
+  });
+
+  it('delivers a delayed message once, not before the delay', async () => {
+    const { wq, t } = await open();
+    const seen: number[] = [];
+    const start = Date.now();
+    await wq.consume(t.queues.notifyEmail, async () => {
+      seen.push(Date.now() - start);
+    });
+    await wq.publish(t.queues.notifyEmail.routingKey, task(), { delayMs: 500 });
+    await waitFor(() => (seen.length > 0 ? true : undefined));
+    // Proving absence of a duplicate needs a bounded settle window (2x the delay); not a
+    // wait for an effect, which is polled above.
+    await waitFor(() => (Date.now() - start > 1_000 ? true : undefined));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBeGreaterThanOrEqual(450);
+  });
+
+  it('retries with x-retry-count then dead-letters; later messages still flow', async () => {
+    const { wq, t } = await open();
+    const counts: number[] = [];
+    let ok = 0;
+    await wq.consume(t.queues.notifyEmail, async (_env, raw) => {
+      const rc = Number(raw.properties.headers?.['x-retry-count'] ?? 0);
+      if (raw.properties.messageId === 'poison') {
+        counts.push(rc);
+        throw new Error('boom');
+      }
+      ok++;
+    });
+    await wq.publish(t.queues.notifyEmail.routingKey, task(), { messageId: 'poison' });
+    await waitFor(() => (counts.length === 4 ? true : undefined)); // 1 initial + 3 retries
+    expect(counts).toEqual([0, 1, 2, 3]);
+    const dead = await waitFor(async () => {
+      const m = await wq.peekDlq(t.queues.notifyEmail, 10);
+      return m.length === 1 ? m : undefined;
+    });
+    expect(dead[0]?.messageId).toBe('poison');
+    expect(dead[0]?.headers['x-retry-count']).toBe(3);
+    expect(dead[0]?.headers['x-death']).toBeDefined();
+    await wq.publish(t.queues.notifyEmail.routingKey, task());
+    await waitFor(() => (ok === 1 ? true : undefined));
+  });
+
+  it('garbage bytes end up in the DLQ without wedging the consumer', async () => {
+    const { wq, t } = await open();
+    let ok = 0;
+    await wq.consume(t.queues.notifyEmail, async () => {
+      ok++;
+    });
+    await wq.publishRaw(t.queues.notifyEmail.routingKey, Buffer.from([1, 2, 3, 255, 255]));
+    const dead = await waitFor(async () => {
+      const m = await wq.peekDlq(t.queues.notifyEmail, 10);
+      return m.length === 1 ? m : undefined;
+    });
+    expect(dead).toHaveLength(1);
+    expect(ok).toBe(0);
+    await wq.publish(t.queues.notifyEmail.routingKey, task());
+    await waitFor(() => (ok === 1 ? true : undefined));
+  });
+
+  it('peekDlq does not remove; requeueDlq moves dead letters back to the work queue', async () => {
+    const { wq, t } = await open();
+    let fail = true;
+    let delivered = 0;
+    await wq.consume(t.queues.notifyEmail, async () => {
+      if (fail) throw new Error('x');
+      delivered++;
+    });
+    await wq.publish(t.queues.notifyEmail.routingKey, task(), { messageId: 'm1' });
+    await waitFor(async () =>
+      (await wq.peekDlq(t.queues.notifyEmail, 10)).length === 1 ? true : undefined,
+    );
+    expect(await wq.peekDlq(t.queues.notifyEmail, 10)).toHaveLength(1);
+    fail = false;
+    expect(await wq.requeueDlq(t.queues.notifyEmail)).toBe(1);
+    await waitFor(() => (delivered === 1 ? true : undefined));
+    expect(await wq.peekDlq(t.queues.notifyEmail, 10)).toHaveLength(0);
+  });
+});

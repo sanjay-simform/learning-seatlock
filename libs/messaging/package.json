@@ -23,6 +23,7 @@
     "@confluentinc/kafka-javascript": "^1.10.0",
     "@seatlock/contracts": "workspace:*",
     "@seatlock/logging": "workspace:*",
+    "amqplib": "2.4.0",
     "ioredis": "^6.0.0"
   }
 }

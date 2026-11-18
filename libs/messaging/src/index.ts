@@ -11,4 +11,5 @@ export * from './lib/consumer-lag.js';
 export * from './lib/delete-consumer-group.js';
 export * from './lib/topic-admin.js';
 export * from './lib/partition-key.js';
+export * from './lib/work-queue.js';
 export type { Redis } from 'ioredis';

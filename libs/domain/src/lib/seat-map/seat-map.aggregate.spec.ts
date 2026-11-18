@@ -257,3 +257,111 @@ describe('hold expiry', () => {
     expect(events[0]?.type).toBe('SeatsHeld');
   });
 });
+
+describe('confirm + cancel', () => {
+  const seed: DomainEvent = {
+    type: 'PerformanceSeeded',
+    performanceId: 'p1',
+    seats: [
+      { seatId: 'A-1', section: 's', priceTierId: 't' },
+      { seatId: 'A-2', section: 's', priceTierId: 't' },
+    ],
+  };
+  const held = (holdId: string, seatIds: string[], expiresAtMs?: number): DomainEvent => ({
+    type: 'SeatsHeld',
+    performanceId: 'p1',
+    seatIds,
+    holdId,
+    heldAtMs: 1000,
+    ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
+  });
+  const confirmed = (holdId: string, seatIds: string[]): DomainEvent => ({
+    type: 'ReservationConfirmed',
+    performanceId: 'p1',
+    seatIds,
+    holdId,
+  });
+  const confirm = (holdId: string, nowMs: number): Command => ({
+    type: 'ConfirmReservation',
+    performanceId: 'p1',
+    holdId,
+    nowMs,
+  });
+  const confirmRejected = (holdId: string): DomainEvent[] => [
+    { type: 'HoldConfirmRejected', performanceId: 'p1', holdId, reason: 'HOLD_NOT_FOUND' },
+  ];
+  const cancelled: DomainEvent = { type: 'PerformanceCancelled', performanceId: 'p1', seatIds: ['A-1', 'A-2'] };
+  const cancel: Command = { type: 'CancelPerformance', performanceId: 'p1', requestedAtMs: 9 };
+  const expire = (holdId: string): Command => ({ type: 'ExpireHold', performanceId: 'p1', holdId, nowMs: 999999 });
+  const holdA1: Command = {
+    type: 'HoldSeats', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h9', requestedAtMs: 5000,
+  };
+
+  it('confirm HELD hold -> SOLD', () => {
+    const events = spec.given([seed, held('h1', ['A-1', 'A-2'], 5000)]).when(confirm('h1', 4999));
+    expect(events).toEqual([confirmed('h1', ['A-1', 'A-2'])]);
+    const after = [seed, held('h1', ['A-1', 'A-2'], 5000), ...events];
+    // SOLD: not holdable, not expirable
+    expect(spec.given(after).when(holdA1)[0]?.type).toBe('SeatsHeldRejected');
+  });
+
+  it('confirm on a hold without TTL is allowed', () => {
+    expect(spec.given([seed, held('h1', ['A-1'])]).when(confirm('h1', 1e12))).toEqual([confirmed('h1', ['A-1'])]);
+  });
+
+  it('late confirm after TTL -> HOLD_NOT_FOUND', () => {
+    expect(spec.given([seed, held('h1', ['A-1'], 5000)]).when(confirm('h1', 5000))).toEqual(confirmRejected('h1'));
+  });
+
+  it('confirm for unknown or other holder -> HOLD_NOT_FOUND, other holder untouched', () => {
+    const given = [seed, held('h1', ['A-1'], 5000)];
+    expect(spec.given(given).when(confirm('h2', 1))).toEqual(confirmRejected('h2'));
+    expect(spec.given(given).when(confirm('h1', 1))).toEqual([confirmed('h1', ['A-1'])]);
+  });
+
+  it('confirm is idempotent for SOLD same hold', () => {
+    const given = [seed, held('h1', ['A-1', 'A-2']), confirmed('h1', ['A-1', 'A-2'])];
+    expect(spec.given(given).when(confirm('h1', 1))).toEqual([confirmed('h1', ['A-1', 'A-2'])]);
+  });
+
+  it('confirm of SOLD under a different hold -> HOLD_NOT_FOUND', () => {
+    const given = [seed, held('h1', ['A-1', 'A-2']), confirmed('h1', ['A-1', 'A-2'])];
+    expect(spec.given(given).when(confirm('h2', 1))).toEqual(confirmRejected('h2'));
+  });
+
+  it('stale ExpireHold after confirm -> HOLD_NOT_FOUND, seat stays SOLD', () => {
+    const given = [seed, held('h1', ['A-1'], 5000), confirmed('h1', ['A-1'])];
+    expect(spec.given(given).when(expire('h1'))).toEqual([
+      { type: 'HoldExpireRejected', performanceId: 'p1', holdId: 'h1', reason: 'HOLD_NOT_FOUND' },
+    ]);
+    // even a stale HoldExpired event cannot free a SOLD seat
+    const stale: DomainEvent = { type: 'HoldExpired', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h1' };
+    expect(spec.given([...given, stale]).when(holdA1)[0]?.type).toBe('SeatsHeldRejected');
+  });
+
+  it('cancel marks every seat CANCELLED and blocks holds', () => {
+    expect(spec.given([seed, held('h1', ['A-1'])]).when(cancel)).toEqual([cancelled]);
+    const after = [seed, held('h1', ['A-1']), cancelled];
+    expect(spec.given(after).when(holdA1)).toEqual([
+      { type: 'SeatsHeldRejected', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h9', reason: 'SEAT_NOT_AVAILABLE' },
+    ]);
+    expect(spec.given(after).when(expire('h1'))[0]).toMatchObject({ type: 'HoldExpireRejected', reason: 'HOLD_NOT_FOUND' });
+    expect(spec.given(after).when(confirm('h1', 1))).toEqual(confirmRejected('h1'));
+  });
+
+  it('cancel covers SOLD seats too, and only its own performance', () => {
+    const other: DomainEvent = {
+      type: 'PerformanceSeeded', performanceId: 'p10', seats: [{ seatId: 'A-1', section: 's', priceTierId: 't' }],
+    };
+    const given = [seed, other, held('h1', ['A-1']), confirmed('h1', ['A-1'])];
+    expect(spec.given(given).when(cancel)).toEqual([cancelled]);
+  });
+
+  it('cancel of unknown performance emits nothing', () => {
+    expect(spec.given([seed]).when({ type: 'CancelPerformance', performanceId: 'nope', requestedAtMs: 1 })).toEqual([]);
+  });
+
+  it('re-cancel of a cancelled performance emits nothing', () => {
+    expect(spec.given([seed, cancelled]).when(cancel)).toEqual([]);
+  });
+});

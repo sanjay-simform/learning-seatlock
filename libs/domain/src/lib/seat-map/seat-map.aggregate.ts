@@ -75,6 +75,42 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
         },
       ];
     }
+
+    case 'ConfirmReservation': {
+      const prefix = `${command.performanceId}::`;
+      const mine = Object.entries(state).filter(
+        ([key, seat]) => key.startsWith(prefix) && seat.holdId === command.holdId,
+      );
+      const held = mine.filter(([, seat]) => seat.status === 'HELD');
+      const sold = mine.filter(([, seat]) => seat.status === 'SOLD');
+      // Expired (nowMs >= expiresAtMs) is not confirmable; no expiresAtMs = never expires.
+      const live = held.length > 0 && held.every(([, s]) => s.expiresAtMs === undefined || command.nowMs < s.expiresAtMs);
+      // Repeat confirm: nothing left HELD, seats already SOLD under this hold -> same fact again.
+      const target = live ? held : held.length === 0 ? sold : [];
+      if (target.length === 0) {
+        return [
+          { type: 'HoldConfirmRejected', performanceId: command.performanceId, holdId: command.holdId, reason: 'HOLD_NOT_FOUND' },
+        ];
+      }
+      return [
+        {
+          type: 'ReservationConfirmed',
+          performanceId: command.performanceId,
+          seatIds: target.map(([key]) => key.slice(prefix.length)),
+          holdId: command.holdId,
+        },
+      ];
+    }
+
+    case 'CancelPerformance': {
+      const prefix = `${command.performanceId}::`;
+      const open = Object.entries(state).filter(([key]) => key.startsWith(prefix));
+      // Unknown or fully cancelled performance: no event (re-cancel is a no-op).
+      if (open.every(([, seat]) => seat.status === 'CANCELLED')) return [];
+      return [
+        { type: 'PerformanceCancelled', performanceId: command.performanceId, seatIds: open.map(([key]) => key.slice(prefix.length)) },
+      ];
+    }
   }
 }
 
@@ -114,7 +150,7 @@ export function apply(state: SeatMapState, event: DomainEvent): SeatMapState {
       for (const seatId of event.seatIds) {
         const key = seatKey(event.performanceId, seatId);
         const seat = next[key];
-        if (!seat || seat.holdId !== event.holdId) continue; // defensive: never free someone else's hold
+        if (!seat || seat.status !== 'HELD' || seat.holdId !== event.holdId) continue; // defensive: never free someone else's hold or a SOLD seat
         next[key] = {
           status: 'AVAILABLE',
           section: seat.section,
@@ -124,6 +160,30 @@ export function apply(state: SeatMapState, event: DomainEvent): SeatMapState {
       return next;
     }
 
+    case 'ReservationConfirmed': {
+      const next: Record<string, SeatState> = { ...state };
+      for (const seatId of event.seatIds) {
+        const key = seatKey(event.performanceId, seatId);
+        const seat = next[key];
+        // Only HELD under this hold becomes SOLD; repeat confirms and foreign seats are untouched.
+        if (!seat || seat.status !== 'HELD' || seat.holdId !== event.holdId) continue;
+        next[key] = { status: 'SOLD', section: seat.section, priceTierId: seat.priceTierId, holdId: event.holdId };
+      }
+      return next;
+    }
+
+    case 'PerformanceCancelled': {
+      const next: Record<string, SeatState> = { ...state };
+      for (const seatId of event.seatIds) {
+        const key = seatKey(event.performanceId, seatId);
+        const seat = next[key];
+        if (!seat) continue;
+        next[key] = { status: 'CANCELLED', section: seat.section, priceTierId: seat.priceTierId };
+      }
+      return next;
+    }
+
+    case 'HoldConfirmRejected':
     case 'PerformanceSeedRejected':
     case 'SeatsHeldRejected':
     case 'HoldExpireRejected':

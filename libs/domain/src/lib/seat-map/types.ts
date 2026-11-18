@@ -8,7 +8,7 @@ export interface SeatDef {
   readonly priceTierId: string;
 }
 
-export type SeatStatus = 'AVAILABLE' | 'HELD';
+export type SeatStatus = 'AVAILABLE' | 'HELD' | 'SOLD' | 'CANCELLED';
 
 export interface SeatState {
   readonly status: SeatStatus;
@@ -64,7 +64,25 @@ export interface ExpireHoldCommand {
   readonly nowMs: number;
 }
 
-export type Command = SeedPerformanceCommand | HoldSeatsCommand | ExpireHoldCommand;
+export interface ConfirmReservationCommand {
+  readonly type: 'ConfirmReservation';
+  readonly performanceId: string;
+  readonly holdId: string;
+  readonly nowMs: number;
+}
+
+export interface CancelPerformanceCommand {
+  readonly type: 'CancelPerformance';
+  readonly performanceId: string;
+  readonly requestedAtMs: number;
+}
+
+export type Command =
+  | SeedPerformanceCommand
+  | HoldSeatsCommand
+  | ExpireHoldCommand
+  | ConfirmReservationCommand
+  | CancelPerformanceCommand;
 
 // --- Events (past-tense facts, never rejected — a "rejected" event is still a
 // fact: the fact that the command was refused) ---
@@ -112,10 +130,33 @@ export interface HoldExpireRejectedEvent {
   readonly reason: RejectionReason;
 }
 
+export interface ReservationConfirmedEvent {
+  readonly type: 'ReservationConfirmed';
+  readonly performanceId: string;
+  readonly seatIds: readonly string[];
+  readonly holdId: string;
+}
+
+export interface HoldConfirmRejectedEvent {
+  readonly type: 'HoldConfirmRejected';
+  readonly performanceId: string;
+  readonly holdId: string;
+  readonly reason: RejectionReason;
+}
+
+export interface PerformanceCancelledEvent {
+  readonly type: 'PerformanceCancelled';
+  readonly performanceId: string;
+  readonly seatIds: readonly string[];
+}
+
 export type DomainEvent =
   | PerformanceSeededEvent
   | PerformanceSeedRejectedEvent
   | SeatsHeldEvent
   | SeatsHeldRejectedEvent
   | HoldExpiredEvent
-  | HoldExpireRejectedEvent;
+  | HoldExpireRejectedEvent
+  | ReservationConfirmedEvent
+  | HoldConfirmRejectedEvent
+  | PerformanceCancelledEvent;

@@ -22,7 +22,7 @@ import {
   deleteTopic as deleteTopicAdmin,
 } from '@seatlock/messaging';
 import { createDataSource, seatProjectionRepository, SeatProjectionEntity } from '@seatlock/persistence';
-import { encodeEvent } from '@seatlock/seat-map-codec';
+import { encodeEvent, parseSeatMapHash } from '@seatlock/seat-map-codec';
 import type { DomainEvent } from '@seatlock/domain';
 
 // brokers()/testRunId() duplicate apps/seat-writer/test/test-helpers.ts on
@@ -106,6 +106,16 @@ async function waitForHealth(): Promise<void> {
   throw new Error('projector did not become healthy in time');
 }
 
+// Lag 0 on both groups = every published event was handled AND committed
+// (manual commit-after-success), so a following assertion is not racing the consumer.
+async function drained(groups: readonly string[]): Promise<boolean> {
+  for (const groupId of groups) {
+    const lag = await getConsumerLag({ brokers: brokers(), groupId, topic });
+    if (lag.total !== 0) return false;
+  }
+  return true;
+}
+
 async function waitFor(check: () => Promise<boolean>, timeoutMs = 15_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -168,9 +178,31 @@ describe('independent Redis/Postgres projections', () => {
       return hash['A-1.status'] === 'HELD' && hash['A-1.holdId'] === holdId;
     });
 
-    const redisHashBefore = await redis.hgetall(seatMapRedisKey(performanceId));
     const redisGroup = consumerGroup('projector', 'seatmap-redis');
     const postgresGroup = consumerGroup('projector', 'seatmap-postgres');
+    const groups = [redisGroup, postgresGroup];
+
+    // 1b. HoldExpired frees the seat in both stores (spec §5 "projection updated").
+    //     Encoded once so the redelivery below is byte-identical (same eventId).
+    const expired = encodeEvent({ type: 'HoldExpired', performanceId, seatIds: ['A-1'], holdId }, meta);
+    const assertAvailable = async () => {
+      const rows = await repo.findByPerformance(performanceId);
+      expect(rows.map((r) => ({ status: r.status, holdId: r.holdId }))).toEqual([{ status: 'AVAILABLE', holdId: null }]);
+      const seat = parseSeatMapHash(await redis.hgetall(seatMapRedisKey(performanceId)))['A-1'];
+      expect(seat).toMatchObject({ status: 'AVAILABLE', holdId: null });
+    };
+    await producer.send(topic, performanceId, expired, PARTITION);
+    await waitFor(() => drained(groups));
+    await assertAvailable();
+
+    // 1c. Redelivery: the same HoldExpired again leaves both stores unchanged.
+    const redisHashOnce = await redis.hgetall(seatMapRedisKey(performanceId));
+    await producer.send(topic, performanceId, expired, PARTITION);
+    await waitFor(() => drained(groups));
+    await assertAvailable();
+    expect(await redis.hgetall(seatMapRedisKey(performanceId))).toEqual(redisHashOnce);
+
+    const redisHashBefore = await redis.hgetall(seatMapRedisKey(performanceId));
     const lagBefore = await getConsumerLag({ brokers: brokers(), groupId: redisGroup, topic });
     const redisCommittedBefore = lagBefore.partitions.find((p) => p.partition === PARTITION)?.committedOffset;
 
@@ -191,10 +223,10 @@ describe('independent Redis/Postgres projections', () => {
     projector = spawnProjector();
     await waitForHealth();
 
-    await waitFor(async () => {
-      const rows = await repo.findByPerformance(performanceId);
-      return rows.length === 1 && rows[0]?.status === 'HELD' && rows[0]?.holdId === holdId;
-    });
+    // Rebuilt from zero (seed, held, expired, expired): lag 0 on the postgres
+    // group, not a status check -- the seed alone already reads AVAILABLE.
+    await waitFor(() => drained([postgresGroup]));
+    await assertAvailable();
 
     const redisHashAfter = await redis.hgetall(seatMapRedisKey(performanceId));
     const lagAfter = await getConsumerLag({ brokers: brokers(), groupId: redisGroup, topic });

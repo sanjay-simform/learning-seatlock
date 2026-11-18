@@ -95,7 +95,7 @@ message OrderConfirmed {
   string performance_id = 2;
 }
 
-// reason: "PAYMENT_UNKNOWN" | "HOLD_LOST" | "PERFORMANCE_CANCELLED".
+// reason: "PAYMENT_UNKNOWN" | "HOLD_LOST" | "PERFORMANCE_CANCELLED" | "LATE_PAYMENT".
 message RefundRequested {
   string order_id = 1;
   string performance_id = 2;

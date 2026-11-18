@@ -373,7 +373,7 @@ export const OrderConfirmedSchema: GenMessage<OrderConfirmed> = /*@__PURE__*/
   messageDesc(file_seatlock_v1_saga, 11);
 
 /**
- * reason: "PAYMENT_UNKNOWN" | "HOLD_LOST" | "PERFORMANCE_CANCELLED".
+ * reason: "PAYMENT_UNKNOWN" | "HOLD_LOST" | "PERFORMANCE_CANCELLED" | "LATE_PAYMENT".
  *
  * @generated from message seatlock.v1.RefundRequested
  */

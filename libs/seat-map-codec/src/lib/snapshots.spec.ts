@@ -16,6 +16,17 @@ describe('snapshot codec round-trips', () => {
     expect(decoded).toEqual({ performanceId: 'perf-1', seats, offset: 42 });
   });
 
+  it('PartitionSnapshot keeps expiresAtMs on held seats and omits it otherwise', () => {
+    const seats: Record<string, SeatState> = {
+      'A-1': { status: 'HELD', section: 's', priceTierId: 't', holdId: 'h', expiresAtMs: 123 },
+      'A-2': { status: 'HELD', section: 's', priceTierId: 't', holdId: 'h2' },
+    };
+    const packed = encodePartitionSnapshot({ performanceId: 'p', seats, offset: 1 }, meta);
+    const decoded = decodePartitionSnapshot(unpackEnvelope(packed.bytes));
+    expect(decoded?.seats).toEqual(seats);
+    expect('expiresAtMs' in (decoded?.seats['A-2'] ?? {})).toBe(false);
+  });
+
   it('IdempotencyKeysSnapshot', () => {
     const packed = encodeIdempotencyKeys({ partition: 2, keys: ['k1', 'k2'], offset: 42 }, meta);
     const decoded = decodeIdempotencyKeys(unpackEnvelope(packed.bytes));

@@ -103,4 +103,24 @@ describe('unknown wire types', () => {
     // an event envelope handed to the command decoder — must not throw
     expect(decodeCommand(envelope)).toBeUndefined();
   });
+
+  it('round-trips HoldSeats with ttl and ExpireHold', () => {
+    const hold = { type: 'HoldSeats', performanceId: 'p', seatIds: ['A-1'], holdId: 'h', requestedAtMs: 5, ttlSeconds: 30 } as const;
+    expect(decodeCommand(unpackEnvelope(encodeCommand(hold, meta).bytes))).toEqual(hold);
+    const noTtl = { type: 'HoldSeats', performanceId: 'p', seatIds: ['A-1'], holdId: 'h', requestedAtMs: 5 } as const;
+    expect(decodeCommand(unpackEnvelope(encodeCommand(noTtl, meta).bytes))).toEqual(noTtl);
+    const exp = { type: 'ExpireHold', performanceId: 'p', holdId: 'h', nowMs: 99 } as const;
+    expect(decodeCommand(unpackEnvelope(encodeCommand(exp, meta).bytes))).toEqual(exp);
+  });
+
+  it('round-trips expiry events', () => {
+    const events = [
+      { type: 'SeatsHeld', performanceId: 'p', seatIds: ['A-1'], holdId: 'h', heldAtMs: 1, expiresAtMs: 31 },
+      { type: 'SeatsHeld', performanceId: 'p', seatIds: ['A-1'], holdId: 'h', heldAtMs: 1 },
+      { type: 'HoldExpired', performanceId: 'p', seatIds: ['A-1'], holdId: 'h' },
+      { type: 'HoldExpireRejected', performanceId: 'p', holdId: 'h', reason: 'HOLD_NOT_FOUND' },
+      { type: 'HoldExpireRejected', performanceId: 'p', holdId: 'h', reason: 'NOT_YET_EXPIRED' },
+    ] as const;
+    for (const e of events) expect(decodeEvent(unpackEnvelope(encodeEvent(e, meta).bytes))).toEqual(e);
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdFields, parseSeatMapHash, seedFields } from './redis-projection.js';
+import { holdFields, parseSeatMapHash, releaseFields, seedFields } from './redis-projection.js';
 
 function fieldsToHash(fields: readonly string[]): Record<string, string> {
   const hash: Record<string, string> = {};
@@ -41,5 +41,13 @@ describe('redis seat-map projection encoding', () => {
       status: 'AVAILABLE',
       holdId: null,
     });
+  });
+
+  it('releaseFields frees a seat', () => {
+    const fields = releaseFields(['A-1']);
+    expect(fields).toEqual(['A-1.status', 'AVAILABLE', 'A-1.holdId', '']);
+    const seat = parseSeatMapHash({ 'A-1.status': 'AVAILABLE', 'A-1.holdId': '' })['A-1'];
+    expect(seat?.status).toBe('AVAILABLE');
+    expect(seat?.holdId).toBeNull();
   });
 });

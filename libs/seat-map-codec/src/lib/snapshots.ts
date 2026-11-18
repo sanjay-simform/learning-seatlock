@@ -24,6 +24,7 @@ export function encodePartitionSnapshot(data: PartitionSnapshotData, meta: Envel
         section: s.section,
         priceTierId: s.priceTierId,
         holdId: s.holdId ?? '',
+        expiresAtMs: BigInt(s.expiresAtMs ?? 0),
       })),
       offset: BigInt(data.offset),
     }),
@@ -41,6 +42,7 @@ export function decodePartitionSnapshot(envelope: Envelope): PartitionSnapshotDa
       section: s.section,
       priceTierId: s.priceTierId,
       ...(s.holdId ? { holdId: s.holdId } : {}),
+      ...(s.expiresAtMs > 0n ? { expiresAtMs: Number(s.expiresAtMs) } : {}),
     };
   }
   return { performanceId: msg.performanceId, seats, offset: Number(msg.offset) };

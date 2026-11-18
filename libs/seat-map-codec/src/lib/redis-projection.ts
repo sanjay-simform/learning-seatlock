@@ -69,3 +69,11 @@ export function parseSeatMapHash(hash: Record<string, string>): Record<string, S
   }
   return seats;
 }
+
+export function releaseFields(seatIds: readonly string[]): string[] {
+  const fields: string[] = [];
+  for (const seatId of seatIds) {
+    fields.push(`${seatId}.status`, 'AVAILABLE', `${seatId}.holdId`, '');
+  }
+  return fields;
+}

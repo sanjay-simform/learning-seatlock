@@ -4,6 +4,8 @@
 
 import { create } from '@bufbuild/protobuf';
 import {
+  HoldExpiredSchema,
+  HoldExpireRejectedSchema,
   PerformanceSeedRejectedSchema,
   PerformanceSeededSchema,
   SeatsHeldRejectedSchema,
@@ -42,6 +44,23 @@ export function encodeEvent(event: DomainEvent, meta: EnvelopeMeta): PackedEnvel
           seatIds: [...event.seatIds],
           holdId: event.holdId,
           heldAtMs: BigInt(event.heldAtMs),
+          expiresAtMs: BigInt(event.expiresAtMs ?? 0),
+        }),
+        meta,
+      );
+    case 'HoldExpired':
+      return packEnvelope(
+        HoldExpiredSchema,
+        create(HoldExpiredSchema, { performanceId: event.performanceId, seatIds: [...event.seatIds], holdId: event.holdId }),
+        meta,
+      );
+    case 'HoldExpireRejected':
+      return packEnvelope(
+        HoldExpireRejectedSchema,
+        create(HoldExpireRejectedSchema, {
+          performanceId: event.performanceId,
+          holdId: event.holdId,
+          reason: reasonToWire(event.reason),
         }),
         meta,
       );
@@ -86,7 +105,18 @@ export function decodeEvent(envelope: Envelope): DomainEvent | undefined {
         seatIds: msg.seatIds,
         holdId: msg.holdId,
         heldAtMs: Number(msg.heldAtMs),
+        ...(msg.expiresAtMs > 0n ? { expiresAtMs: Number(msg.expiresAtMs) } : {}),
       };
+    }
+    case HoldExpiredSchema.typeName: {
+      const msg = unpackPayload(envelope, HoldExpiredSchema);
+      return { type: 'HoldExpired', performanceId: msg.performanceId, seatIds: msg.seatIds, holdId: msg.holdId };
+    }
+    case HoldExpireRejectedSchema.typeName: {
+      const msg = unpackPayload(envelope, HoldExpireRejectedSchema);
+      const reason = reasonFromWire(msg.reason);
+      if (!reason) return undefined;
+      return { type: 'HoldExpireRejected', performanceId: msg.performanceId, holdId: msg.holdId, reason };
     }
     case SeatsHeldRejectedSchema.typeName: {
       const msg = unpackPayload(envelope, SeatsHeldRejectedSchema);

@@ -3,7 +3,7 @@
 // libs/domain — is where wire and domain types meet.
 
 import { create } from '@bufbuild/protobuf';
-import { HoldSeatsSchema, SeedPerformanceSchema, type Envelope } from '@seatlock/contracts';
+import { ExpireHoldSchema, HoldSeatsSchema, SeedPerformanceSchema, type Envelope } from '@seatlock/contracts';
 import type { Command } from '@seatlock/domain';
 import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
 
@@ -37,6 +37,17 @@ export function encodeCommand(command: Command, meta: EnvelopeMeta): PackedEnvel
           holdId: command.holdId,
           idempotencyKey: command.holdId,
           requestedAtMs: BigInt(command.requestedAtMs),
+          ttlSeconds: command.ttlSeconds ?? 0,
+        }),
+        meta,
+      );
+    case 'ExpireHold':
+      return packEnvelope(
+        ExpireHoldSchema,
+        create(ExpireHoldSchema, {
+          performanceId: command.performanceId,
+          holdId: command.holdId,
+          nowMs: BigInt(command.nowMs),
         }),
         meta,
       );
@@ -64,7 +75,12 @@ export function decodeCommand(envelope: Envelope): Command | undefined {
         seatIds: msg.seatIds,
         holdId: msg.holdId,
         requestedAtMs: Number(msg.requestedAtMs),
+        ...(msg.ttlSeconds > 0 ? { ttlSeconds: msg.ttlSeconds } : {}),
       };
+    }
+    case ExpireHoldSchema.typeName: {
+      const msg = unpackPayload(envelope, ExpireHoldSchema);
+      return { type: 'ExpireHold', performanceId: msg.performanceId, holdId: msg.holdId, nowMs: Number(msg.nowMs) };
     }
     default:
       return undefined;

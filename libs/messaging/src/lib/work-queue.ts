@@ -123,6 +123,13 @@ export class WorkQueue {
       await this.pub.bindQueue(q.dlq, dlx, dlqKey(q));
     }
     this.declared = queues;
+    // A server-closed channel stays dead: every later publish (including retry scheduling)
+    // would fail, turning each handler failure into nack(requeue) -> immediate redelivery, a
+    // hot loop with no backoff. Same policy as consumer channels: crash loudly. Armed only
+    // after declaration so a declare failure rejects connect() instead.
+    this.pub.on('close', () => {
+      if (!this.closing) fatal('publish channel closed unexpectedly; retries cannot be scheduled');
+    });
   }
 
   publish(routingKey: string, packed: PackedEnvelope, opts: PublishOptions = {}): Promise<void> {

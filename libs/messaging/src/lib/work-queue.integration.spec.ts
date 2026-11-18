@@ -2,7 +2,7 @@
 // Every test declares its own prefix-scoped topology and drops it in afterEach.
 
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { NotifyEmailSchema } from '@seatlock/contracts';
 import { packEnvelope } from './envelope.js';
@@ -107,6 +107,27 @@ describe('WorkQueue (live RabbitMQ)', () => {
     expect(ok).toBe(0);
     await wq.publish(t.queues.notifyEmail.routingKey, task());
     await waitFor(() => (ok === 1 ? true : undefined));
+  });
+
+  it('a server-closed publish channel is fatal (no hot nack/requeue loop)', async () => {
+    const prefix = `t-${process.env['TEST_RUN_ID'] ?? 'local'}-${randomUUID().slice(0, 6)}.`;
+    const t = topology(prefix);
+    const wq = new WorkQueue({ prefix });
+    await wq.connect([t.queues.notifyEmail]);
+    // Drop the topology from another connection: wq's next publish hits 404 on the
+    // missing exchange, which closes its publish channel server-side.
+    const dropper = new WorkQueue({ prefix });
+    await dropper.connect([t.queues.notifyEmail]);
+    await dropper.destroyTopologyAndClose();
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    try {
+      await expect(wq.publish(t.queues.notifyEmail.routingKey, task())).rejects.toThrow();
+      await waitFor(() => (exit.mock.calls.length > 0 ? true : undefined));
+      expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      exit.mockRestore();
+      await wq.close(); // topology already deleted by `dropper`
+    }
   });
 
   it('peekDlq does not remove; requeueDlq moves dead letters back to the work queue', async () => {

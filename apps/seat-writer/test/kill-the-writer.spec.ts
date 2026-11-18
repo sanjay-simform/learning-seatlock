@@ -1,47 +1,113 @@
 // Proves event-sourcing.md's single-writer lifecycle survives a real crash: no
 // lost command, no oversell. Spawns the actual seat-writer binary (not an
 // in-process mock) against live Compose infra.
+//
+// Spawn/kill pattern from apps/projector/test/independent-projections.integration.spec.ts
+// (see .claude/rules/testing.md "Spawning a real service inside a test"), duplicated
+// on purpose: Nx tags forbid importing another app's test directory. Before this
+// pattern, the spec signalled only the `pnpm` wrapper, so the "killed" writer kept
+// serving and the test passed only when some other writer was already warm.
 
 import { ChildProcess, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { seatKey } from '@seatlock/domain';
-import { KafkaProducer, COMMANDS_TOPIC, EVENTS_TOPIC, replayPartitionToEnd, unpackEnvelope, packEnvelope } from '@seatlock/messaging';
+import {
+  KafkaProducer,
+  COMMANDS_TOPIC,
+  EVENTS_TOPIC,
+  consumerGroup,
+  getConsumerLag,
+  replayPartitionToEnd,
+  unpackEnvelope,
+  packEnvelope,
+} from '@seatlock/messaging';
 import { HoldSeatsSchema, SeedPerformanceSchema } from '@seatlock/contracts';
 import { create } from '@bufbuild/protobuf';
 import { decodeEvent } from '@seatlock/seat-map-codec';
 import { brokers, testRunId } from './test-helpers.js';
 
 const PARTITION = 0;
+const PORT = 3004;
+// A cold writer restores every partition before serving any; after a SIGKILL the dead
+// member also holds the group until librdkafka's default 45s session timeout.
+const READY_TIMEOUT_MS = 90_000;
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
+// The nx binary directly, not `pnpm nx` -- pnpm is not a reliable process-tree root.
+const NX_BIN = path.join(REPO_ROOT, 'node_modules/.bin/nx');
 
 function spawnWriter(): ChildProcess {
-  return spawn('pnpm', ['nx', 'serve', '@seatlock/seat-writer'], {
+  // Nx's recursive-task-invocation guard refuses a nested serve if NX_* leaks through.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('NX_')));
+  return spawn(NX_BIN, ['run', '@seatlock/seat-writer:serve'], {
+    cwd: REPO_ROOT,
+    env: { ...env, KAFKA_BROKERS: brokers() },
     stdio: 'ignore',
-    env: { ...process.env, KAFKA_BROKERS: brokers() },
+    detached: true, // own process group: nx's serve executor spawns a nested worker
   });
 }
 
-async function waitForHealth(): Promise<void> {
-  for (let i = 0; i < 100; i++) {
-    try {
-      const res = await fetch('http://localhost:3004/health');
-      if (res.ok) return;
-    } catch {
-      // not up yet
+/** SIGKILL the whole process group and wait for the top-level process to exit. */
+function killGroup(proc: ChildProcess | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) {
+      resolve();
+      return;
     }
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error('seat-writer did not become healthy in time');
+    proc.once('exit', () => resolve());
+    try {
+      process.kill(-proc.pid, 'SIGKILL');
+    } catch {
+      resolve(); // already gone
+    }
+  });
 }
+
+function portFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = createServer();
+    srv.once('error', () => resolve(false));
+    srv.listen(port, () => srv.close(() => resolve(true)));
+  });
+}
+
+async function waitFor<T>(fn: () => Promise<T | undefined>, timeoutMs: number, what: string): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined) return v;
+    if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs}ms waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+async function readyPartitions(): Promise<number[] | undefined> {
+  try {
+    const res = await fetch(`http://localhost:${PORT}/health`, { signal: AbortSignal.timeout(1_000) });
+    if (!res.ok) return undefined;
+    const body = (await res.json()) as { readyPartitions?: unknown };
+    return Array.isArray(body.readyPartitions) ? body.readyPartitions.filter((p): p is number => typeof p === 'number') : undefined;
+  } catch {
+    return undefined; // not up yet, or event loop busy restoring
+  }
+}
+
+const waitForReady = () =>
+  waitFor(async () => ((await readyPartitions())?.includes(PARTITION) ? true : undefined), READY_TIMEOUT_MS, `partition ${PARTITION} READY`);
 
 describe('kill-the-writer mid-flight recovery', () => {
   let writer: ChildProcess | undefined;
 
-  afterAll(() => {
-    writer?.kill('SIGKILL');
+  afterAll(async () => {
+    await killGroup(writer);
   });
 
   it('no lost command, no oversell across a real restart', async () => {
+    // Fail loudly rather than silently testing someone else's (warm) writer.
+    expect(await portFree(PORT), `port ${PORT} is busy: stop the running seat-writer first`).toBe(true);
+
     const performanceId = `${testRunId()}-kill`;
     const producer = new KafkaProducer({ 'bootstrap.servers': brokers() });
     await producer.connect();
@@ -59,7 +125,7 @@ describe('kill-the-writer mid-flight recovery', () => {
     await producer.send(COMMANDS_TOPIC, performanceId, seed, PARTITION);
 
     writer = spawnWriter();
-    await waitForHealth();
+    await waitForReady(); // so the kill below really lands mid-burst on a serving writer
 
     const holdIds = Array.from({ length: 20 }, () => randomUUID());
     const sends = holdIds.map((holdId) =>
@@ -81,29 +147,45 @@ describe('kill-the-writer mid-flight recovery', () => {
       ),
     );
 
-    // Kill mid-burst, before every send necessarily lands or is processed.
+    // Kill mid-burst, before every send necessarily lands or is processed. This 20ms is
+    // the kill point inside the burst, not a wait for an effect.
     await new Promise((r) => setTimeout(r, 20));
-    writer.kill('SIGKILL');
+    await killGroup(writer);
     await Promise.allSettled(sends);
+    // The nested worker can outlive the nx process's exit event.
+    await waitFor(async () => ((await portFree(PORT)) ? true : undefined), 15_000, `port ${PORT} to be released`);
 
-    // Restart and let it fully restore + drain the backlog.
+    // Restart: port was free, so whoever answers /health now is the new writer.
     writer = spawnWriter();
-    await waitForHealth();
-    await new Promise((r) => setTimeout(r, 3_000)); // let the backlog drain
+    await waitForReady();
 
+    // Drain: the writer commits a command only after appending its event, so once the
+    // commands group has no lag on this partition every outcome is in events.v1.
     const outcomes = new Map<string, string>(); // holdId -> event type
-    await replayPartitionToEnd({
-      brokers: brokers(),
-      topic: EVENTS_TOPIC,
-      partition: PARTITION,
-      fromOffset: 0,
-      onMessage: (message) => {
-        if (!message.value) return;
-        const event = decodeEvent(unpackEnvelope(message.value));
-        if (event?.type === 'SeatsHeld' && event.performanceId === performanceId) outcomes.set(event.holdId, event.type);
-        if (event?.type === 'SeatsHeldRejected' && event.performanceId === performanceId) outcomes.set(event.holdId, event.type);
+    let nextOffset = 0;
+    const commandsGroup = consumerGroup('seat-writer', 'commands');
+    await waitFor(
+      async () => {
+        const lag = await getConsumerLag({ brokers: brokers(), groupId: commandsGroup, topic: COMMANDS_TOPIC });
+        if (lag.partitions.find((p) => p.partition === PARTITION)?.lag !== 0) return undefined;
+        await replayPartitionToEnd({
+          brokers: brokers(),
+          topic: EVENTS_TOPIC,
+          partition: PARTITION,
+          fromOffset: nextOffset,
+          onMessage: (message) => {
+            nextOffset = message.offset + 1;
+            if (!message.value) return;
+            const event = decodeEvent(unpackEnvelope(message.value));
+            if (event?.performanceId !== performanceId) return;
+            if (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected') outcomes.set(event.holdId, event.type);
+          },
+        });
+        return holdIds.every((id) => outcomes.has(id)) ? true : undefined;
       },
-    });
+      60_000,
+      'an outcome for every hold',
+    );
 
     await producer.disconnect();
 
@@ -111,7 +193,6 @@ describe('kill-the-writer mid-flight recovery', () => {
     const missing = holdIds.filter((id) => !outcomes.has(id));
 
     expect(held.length).toBe(1); // no oversell
-    expect(missing.length).toBe(0); // no lost command
-    void seatKey; // kept for readability of the composite-key convention in comments above
-  }, 30_000);
+    expect(missing).toEqual([]); // no lost command
+  }, 240_000);
 });

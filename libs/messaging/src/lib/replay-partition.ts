@@ -52,6 +52,20 @@ export function replayPartitionToEnd(options: ReplayPartitionOptions): Promise<v
           return;
         }
 
+        // Records below log start are gone (delete-retention or DeleteRecords).
+        // Without this, librdkafka's offset reset (no auto.offset.reset => END)
+        // jumps past targetOffset and this promise never settles. Never fall back
+        // to earliest: rebuilding writer state from a partial log allows oversell.
+        // Compaction does not advance log start, so compacted topics read from 0 are fine.
+        if (fromOffset < offsets.lowOffset) {
+          const err = new Error(
+            `${topic} partition ${partition}: fromOffset ${fromOffset} < log-start offset ${offsets.lowOffset} -- ` +
+              'events were deleted by retention; refusing to restore from a truncated log',
+          );
+          consumer.disconnect(() => reject(err));
+          return;
+        }
+
         consumer.assign([{ topic, partition, offset: fromOffset }]);
         consumer.consume();
       });

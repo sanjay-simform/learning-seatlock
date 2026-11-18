@@ -70,6 +70,21 @@ route and log without deserializing the payload.
   installed. Named `import { connect } from 'amqplib'` works under native Node ESM and vitest, and
   the projector webpack build bundles it with no warnings (no `externals` entry).
 
+- **Topic retention must be explicit.** `ensureTopics` used to rely on the broker default
+  (`retention.ms` = 7d), which silently deleted `seatlock.events.v1`. `topicSpecs()` now sets
+  events `-1`, commands `604800000`. It is **create-only**: `@confluentinc/kafka-javascript`
+  1.10 has no `alterConfigs`/`incrementalAlterConfigs`/`describeConfigs`, so an existing topic
+  keeps its old config. Fix one by hand with `kafka-configs.sh --alter --add-config
+  retention.ms=-1` — but not via `docker exec` into `seatlock-kafka-1`: the broker advertises
+  `localhost:19092`, which isn't bound inside the container, so the CLI times out there. Run it
+  from a host-network client (e.g. a throwaway `--network host` kafka image).
+- **A truncated log used to hang replay forever.** With `fromOffset` below the partition's
+  log-start offset, librdkafka (no `auto.offset.reset`) resets to END, so `replayPartitionToEnd`
+  never reached its target and seat-writer never became READY. It now rejects loudly
+  (`fromOffset X < log-start offset Y`) — never falls back to earliest, since restoring from a
+  partial log allows oversell. Compaction does not advance log start, so the compacted
+  snapshots topic read from 0 is unaffected.
+
 ## Consumer rules
 
 - **Manual offset commit only** in `seat-writer` (commit after state mutation + event append).

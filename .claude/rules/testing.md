@@ -68,7 +68,7 @@ three more, not caught by typecheck:
   answering `/health` with stale config, corrupting the next run). Use `detached: true` and kill
   the whole process group via the negative pid.
 - A SIGKILLed consumer's group answers `deleteGroups` with "group is not empty" until its
-  `session.timeout.ms` elapses (librdkafka default 45s) — set a short explicit session timeout and
+  `session.timeout.ms` elapses (librdkafka default 45s; `libs/messaging` group consumers now set 6s) — set a short explicit session timeout and
   retry the delete instead of assuming a kill makes a group immediately deletable.
 - `./x check` = lint + typecheck + test on affected projects. Run before every commit. "test"
   includes the live integration specs (messaging WorkQueue/ensure-topics/replay, projector,

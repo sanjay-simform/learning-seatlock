@@ -103,10 +103,18 @@ Findings only surfaced by actually running this (none caught by typecheck):
    context, `./x dlq` shows real depth (re-verified on the real broker: depth 1 +
    `lastError="..."`, `requeue notify.email` -> `requeued 1`), workflow warns on `NOT_YET_EXPIRED`.
 
+FIXED after closing (wait-fix pass, measured on this machine):
+- seat-writer took ~45s to become READY after SIGKILL (librdkafka default 45s session) and a
+  SIGTERM left its member in the group just as long (no shutdown hooks). Now 6s session + 2s
+  heartbeat, Nest shutdown hooks in seat-writer and realtime-gateway (exit 0, LeaveGroup, revoke
+  snapshot): READY after SIGKILL 45.4s -> 5.9s, after SIGTERM 44.3s -> 8.1s (group empty <0.1s
+  after exit); `kill-the-writer` 71s -> 20s. Proven by `kill-the-writer.spec.ts` (30s READY
+  allowance + SIGTERM case) and `partitioned-command-consumer.integration.spec.ts` (restore 2.5x
+  the session: no eviction).
+- `replayPartitionToEnd` hung (disconnect never called back) when the partition was being appended
+  to. Now batch `consume(n)` bounded by the captured watermark; live-append spec (40 calls).
+
 OPEN, parked (not fixed):
-- `replayPartitionToEnd` can hang if `consumer.disconnect()` never calls back under concurrent
-  appends (seat-writer restore uses it).
-- seat-writer takes up to 45s to become READY after SIGKILL (no short `session.timeout.ms`).
 - A rejected restore is an unhandled rejection visible on stderr only.
 - `ensureTopics` cannot alter existing topics (client has no `alterConfigs`).
 - `EventConsumer.stop()` does not drain in-flight handlers.

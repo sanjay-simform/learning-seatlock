@@ -34,8 +34,8 @@ import { brokers, testRunId } from './test-helpers.js';
 
 const PARTITION = 0;
 const PORT = 3004;
-// Measured: partition 0 READY ~11-12s cold, ~9s after a SIGKILL (the dead member's
-// 6s session timeout elapses while the new writer boots). 30s is ~2.5x that, and
+// Measured: first partition READY ~8s cold, ~6s after a SIGKILL (the dead member's
+// 6s session timeout elapses while the new writer boots). 30s is ~3.5x that, and
 // still fails loudly if the session timeout regresses to librdkafka's 45s default.
 const READY_TIMEOUT_MS = 30_000;
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');

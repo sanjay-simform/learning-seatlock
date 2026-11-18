@@ -89,6 +89,24 @@ route and log without deserializing the payload.
   partial log allows oversell. Compaction does not advance log start, so the compacted
   snapshots topic read from 0 is unaffected.
 
+- **librdkafka's default `session.timeout.ms` is 45s** (kafkajs/Nest transport: 30s). A crashed
+  member holds its partitions that long — seat-writer was not READY for ~45s after a SIGKILL.
+  Every group consumer in `libs/messaging` sets `'session.timeout.ms': 6_000` (broker minimum);
+  set it on any new one. (realtime-gateway's Nest transport still uses kafkajs's 30s default.) Safe for the
+  writer's slow restore: heartbeats and polling run on librdkafka/native threads, not the JS
+  loop (`partitioned-command-consumer.integration.spec.ts`).
+- **Apps must handle SIGTERM/SIGINT so the member leaves the group** — without it the process
+  dies as a member and lingers a full session. Nest apps: `app.enableShutdownHooks(['SIGTERM',
+  'SIGINT'], { useProcessExit: true })` (without `useProcessExit` Nest re-raises the signal
+  instead of exiting 0). `PartitionedCommandConsumer.stop()`: librdkafka's close delivers the
+  revoke and blocks until we unassign, so the revoke-time snapshot completes before disconnect
+  returns — never skip that revoke while stopping, close then never finishes.
+- **Nest's Kafka transport appends `-server` to `groupId`**: realtime-gateway's group is
+  `seatlock.realtime-gateway.seatmap-server`.
+- **Never disconnect a flowing-mode consumer from its own `'data'` handler** while the partition
+  is being appended to: `disconnect()` never called back. `replayPartitionToEnd` uses batch
+  `consume(n, cb)` bounded by the target watermark instead.
+
 ## Consumer rules
 
 - **Manual offset commit only** in `seat-writer` (commit after state mutation + event append).

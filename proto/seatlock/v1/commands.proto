@@ -26,4 +26,13 @@ message HoldSeats {
   string hold_id = 3;          // client-supplied, identifies this specific hold attempt
   string idempotency_key = 4;  // replaying this command with the same key is a no-op
   int64 requested_at_ms = 5;
+  int32 ttl_seconds = 6;       // 0/absent = hold never expires; otherwise expires_at = requested_at_ms + ttl
+}
+
+// Ask to free a hold whose TTL has elapsed. Sent by the workflow service when a delayed timer
+// fires. seat_writer answers with HoldExpired or HoldExpireRejected; duplicates are harmless.
+message ExpireHold {
+  string performance_id = 1;
+  string hold_id = 2;
+  int64 now_ms = 3;            // workflow's clock at fire time — the aggregate has no clock
 }

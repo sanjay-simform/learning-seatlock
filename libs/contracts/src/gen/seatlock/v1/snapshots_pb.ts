@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file seatlock/v1/snapshots.proto.
  */
 export const file_seatlock_v1_snapshots: GenFile = /*@__PURE__*/
-  fileDesc("ChtzZWF0bG9jay92MS9zbmFwc2hvdHMucHJvdG8SC3NlYXRsb2NrLnYxImgKDFNlYXRTbmFwc2hvdBIPCgdzZWF0X2lkGAEgASgJEg4KBnN0YXR1cxgCIAEoCRIPCgdzZWN0aW9uGAMgASgJEhUKDXByaWNlX3RpZXJfaWQYBCABKAkSDwoHaG9sZF9pZBgFIAEoCSJlChFQYXJ0aXRpb25TbmFwc2hvdBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIoCgVzZWF0cxgCIAMoCzIZLnNlYXRsb2NrLnYxLlNlYXRTbmFwc2hvdBIOCgZvZmZzZXQYAyABKAMiSgoXSWRlbXBvdGVuY3lLZXlzU25hcHNob3QSEQoJcGFydGl0aW9uGAEgASgFEgwKBGtleXMYAiADKAkSDgoGb2Zmc2V0GAMgASgDYgZwcm90bzM");
+  fileDesc("ChtzZWF0bG9jay92MS9zbmFwc2hvdHMucHJvdG8SC3NlYXRsb2NrLnYxIn8KDFNlYXRTbmFwc2hvdBIPCgdzZWF0X2lkGAEgASgJEg4KBnN0YXR1cxgCIAEoCRIPCgdzZWN0aW9uGAMgASgJEhUKDXByaWNlX3RpZXJfaWQYBCABKAkSDwoHaG9sZF9pZBgFIAEoCRIVCg1leHBpcmVzX2F0X21zGAYgASgDImUKEVBhcnRpdGlvblNuYXBzaG90EhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEigKBXNlYXRzGAIgAygLMhkuc2VhdGxvY2sudjEuU2VhdFNuYXBzaG90Eg4KBm9mZnNldBgDIAEoAyJKChdJZGVtcG90ZW5jeUtleXNTbmFwc2hvdBIRCglwYXJ0aXRpb24YASABKAUSDAoEa2V5cxgCIAMoCRIOCgZvZmZzZXQYAyABKANiBnByb3RvMw");
 
 /**
  * @generated from message seatlock.v1.SeatSnapshot
@@ -44,6 +44,13 @@ export type SeatSnapshot = Message<"seatlock.v1.SeatSnapshot"> & {
    * @generated from field: string hold_id = 5;
    */
   holdId: string;
+
+  /**
+   * 0 when no expiry / not held
+   *
+   * @generated from field: int64 expires_at_ms = 6;
+   */
+  expiresAtMs: bigint;
 };
 
 /**

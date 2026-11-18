@@ -29,6 +29,7 @@ message SeatsHeld {
   repeated string seat_ids = 2;
   string hold_id = 3;
   int64 held_at_ms = 4;
+  int64 expires_at_ms = 5;     // 0/absent = never expires
 }
 
 // A hold was refused. Not an error — a normal, expected outcome under contention.
@@ -37,6 +38,23 @@ enum RejectionReason {
   REJECTION_REASON_SEAT_NOT_AVAILABLE = 1;
   REJECTION_REASON_SEAT_UNKNOWN = 2;
   REJECTION_REASON_PERFORMANCE_ALREADY_SEEDED = 3;
+  REJECTION_REASON_HOLD_NOT_FOUND = 4;
+  REJECTION_REASON_NOT_YET_EXPIRED = 5;
+}
+
+// A hold's TTL elapsed and its seats are available again.
+message HoldExpired {
+  string performance_id = 1;
+  repeated string seat_ids = 2;
+  string hold_id = 3;
+}
+
+// ExpireHold was refused: unknown/already-released hold, or its TTL has not elapsed yet.
+// Operational noise, not shown to buyers.
+message HoldExpireRejected {
+  string performance_id = 1;
+  string hold_id = 2;
+  RejectionReason reason = 3;
 }
 
 message SeatsHeldRejected {

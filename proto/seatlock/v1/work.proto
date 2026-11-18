@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Task messages carried on RabbitMQ (seatlock.work / seatlock.delayed), wrapped in the same
+// Envelope as Kafka messages. See .claude/rules/messaging.md#rabbitmq-topology.
+
+// Delayed timer armed by workflow for each SeatsHeld with an expiry. When it fires, workflow
+// produces ExpireHold. Routing key: hold.expire.
+message HoldExpiryTimer {
+  string performance_id = 1;
+  string hold_id = 2;
+  int64 expires_at_ms = 3;
+}
+
+// A notification task. kind is "HOLD_PLACED" | "HOLD_EXPIRED". Routing key: notify.email.
+message NotifyEmail {
+  string kind = 1;
+  string performance_id = 2;
+  string hold_id = 3;
+  repeated string seat_ids = 4;
+}

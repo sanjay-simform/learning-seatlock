@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file seatlock/v1/commands.proto.
  */
 export const file_seatlock_v1_commands: GenFile = /*@__PURE__*/
-  fileDesc("ChpzZWF0bG9jay92MS9jb21tYW5kcy5wcm90bxILc2VhdGxvY2sudjEiZwoPU2VlZFBlcmZvcm1hbmNlEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZhIXCg9yZXF1ZXN0ZWRfYXRfbXMYAyABKAMieAoJSG9sZFNlYXRzEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSFwoPaWRlbXBvdGVuY3lfa2V5GAQgASgJEhcKD3JlcXVlc3RlZF9hdF9tcxgFIAEoA2IGcHJvdG8z", [file_seatlock_v1_catalog]);
+  fileDesc("ChpzZWF0bG9jay92MS9jb21tYW5kcy5wcm90bxILc2VhdGxvY2sudjEiZwoPU2VlZFBlcmZvcm1hbmNlEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZhIXCg9yZXF1ZXN0ZWRfYXRfbXMYAyABKAMijQEKCUhvbGRTZWF0cxIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCRIPCgdob2xkX2lkGAMgASgJEhcKD2lkZW1wb3RlbmN5X2tleRgEIAEoCRIXCg9yZXF1ZXN0ZWRfYXRfbXMYBSABKAMSEwoLdHRsX3NlY29uZHMYBiABKAUiRQoKRXhwaXJlSG9sZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIPCgdob2xkX2lkGAIgASgJEg4KBm5vd19tcxgDIAEoA2IGcHJvdG8z", [file_seatlock_v1_catalog]);
 
 /**
  * Define a performance's seat catalog. Must be the first command for a
@@ -81,6 +81,13 @@ export type HoldSeats = Message<"seatlock.v1.HoldSeats"> & {
    * @generated from field: int64 requested_at_ms = 5;
    */
   requestedAtMs: bigint;
+
+  /**
+   * 0/absent = hold never expires; otherwise expires_at = requested_at_ms + ttl
+   *
+   * @generated from field: int32 ttl_seconds = 6;
+   */
+  ttlSeconds: number;
 };
 
 /**
@@ -89,4 +96,36 @@ export type HoldSeats = Message<"seatlock.v1.HoldSeats"> & {
  */
 export const HoldSeatsSchema: GenMessage<HoldSeats> = /*@__PURE__*/
   messageDesc(file_seatlock_v1_commands, 1);
+
+/**
+ * Ask to free a hold whose TTL has elapsed. Sent by the workflow service when a delayed timer
+ * fires. seat_writer answers with HoldExpired or HoldExpireRejected; duplicates are harmless.
+ *
+ * @generated from message seatlock.v1.ExpireHold
+ */
+export type ExpireHold = Message<"seatlock.v1.ExpireHold"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: string hold_id = 2;
+   */
+  holdId: string;
+
+  /**
+   * workflow's clock at fire time — the aggregate has no clock
+   *
+   * @generated from field: int64 now_ms = 3;
+   */
+  nowMs: bigint;
+};
+
+/**
+ * Describes the message seatlock.v1.ExpireHold.
+ * Use `create(ExpireHoldSchema)` to create a new message.
+ */
+export const ExpireHoldSchema: GenMessage<ExpireHold> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_commands, 2);
 

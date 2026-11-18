@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file seatlock/v1/events.proto.
  */
 export const file_seatlock_v1_events: GenFile = /*@__PURE__*/
-  fileDesc("ChhzZWF0bG9jay92MS9ldmVudHMucHJvdG8SC3NlYXRsb2NrLnYxIlAKEVBlcmZvcm1hbmNlU2VlZGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZiJfChdQZXJmb3JtYW5jZVNlZWRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIsCgZyZWFzb24YAiABKA4yHC5zZWF0bG9jay52MS5SZWplY3Rpb25SZWFzb24iWgoJU2VhdHNIZWxkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSEgoKaGVsZF9hdF9tcxgEIAEoAyJ8ChFTZWF0c0hlbGRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIQCghzZWF0X2lkcxgCIAMoCRIPCgdob2xkX2lkGAMgASgJEiwKBnJlYXNvbhgEIAEoDjIcLnNlYXRsb2NrLnYxLlJlamVjdGlvblJlYXNvbiqwAQoPUmVqZWN0aW9uUmVhc29uEiAKHFJFSkVDVElPTl9SRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUpFQ1RJT05fUkVBU09OX1NFQVRfTk9UX0FWQUlMQUJMRRABEiEKHVJFSkVDVElPTl9SRUFTT05fU0VBVF9VTktOT1dOEAISLworUkVKRUNUSU9OX1JFQVNPTl9QRVJGT1JNQU5DRV9BTFJFQURZX1NFRURFRBADYgZwcm90bzM", [file_seatlock_v1_catalog]);
+  fileDesc("ChhzZWF0bG9jay92MS9ldmVudHMucHJvdG8SC3NlYXRsb2NrLnYxIlAKEVBlcmZvcm1hbmNlU2VlZGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEiMKBXNlYXRzGAIgAygLMhQuc2VhdGxvY2sudjEuU2VhdERlZiJfChdQZXJmb3JtYW5jZVNlZWRSZWplY3RlZBIWCg5wZXJmb3JtYW5jZV9pZBgBIAEoCRIsCgZyZWFzb24YAiABKA4yHC5zZWF0bG9jay52MS5SZWplY3Rpb25SZWFzb24icQoJU2VhdHNIZWxkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSEgoKaGVsZF9hdF9tcxgEIAEoAxIVCg1leHBpcmVzX2F0X21zGAUgASgDIkgKC0hvbGRFeHBpcmVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkiawoSSG9sZEV4cGlyZVJlamVjdGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEg8KB2hvbGRfaWQYAiABKAkSLAoGcmVhc29uGAMgASgOMhwuc2VhdGxvY2sudjEuUmVqZWN0aW9uUmVhc29uInwKEVNlYXRzSGVsZFJlamVjdGVkEhYKDnBlcmZvcm1hbmNlX2lkGAEgASgJEhAKCHNlYXRfaWRzGAIgAygJEg8KB2hvbGRfaWQYAyABKAkSLAoGcmVhc29uGAQgASgOMhwuc2VhdGxvY2sudjEuUmVqZWN0aW9uUmVhc29uKvsBCg9SZWplY3Rpb25SZWFzb24SIAocUkVKRUNUSU9OX1JFQVNPTl9VTlNQRUNJRklFRBAAEicKI1JFSkVDVElPTl9SRUFTT05fU0VBVF9OT1RfQVZBSUxBQkxFEAESIQodUkVKRUNUSU9OX1JFQVNPTl9TRUFUX1VOS05PV04QAhIvCitSRUpFQ1RJT05fUkVBU09OX1BFUkZPUk1BTkNFX0FMUkVBRFlfU0VFREVEEAMSIwofUkVKRUNUSU9OX1JFQVNPTl9IT0xEX05PVF9GT1VORBAEEiQKIFJFSkVDVElPTl9SRUFTT05fTk9UX1lFVF9FWFBJUkVEEAViBnByb3RvMw", [file_seatlock_v1_catalog]);
 
 /**
  * A performance's seat catalog was established. The first event in every
@@ -90,6 +90,13 @@ export type SeatsHeld = Message<"seatlock.v1.SeatsHeld"> & {
    * @generated from field: int64 held_at_ms = 4;
    */
   heldAtMs: bigint;
+
+  /**
+   * 0/absent = never expires
+   *
+   * @generated from field: int64 expires_at_ms = 5;
+   */
+  expiresAtMs: bigint;
 };
 
 /**
@@ -98,6 +105,65 @@ export type SeatsHeld = Message<"seatlock.v1.SeatsHeld"> & {
  */
 export const SeatsHeldSchema: GenMessage<SeatsHeld> = /*@__PURE__*/
   messageDesc(file_seatlock_v1_events, 2);
+
+/**
+ * A hold's TTL elapsed and its seats are available again.
+ *
+ * @generated from message seatlock.v1.HoldExpired
+ */
+export type HoldExpired = Message<"seatlock.v1.HoldExpired"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: repeated string seat_ids = 2;
+   */
+  seatIds: string[];
+
+  /**
+   * @generated from field: string hold_id = 3;
+   */
+  holdId: string;
+};
+
+/**
+ * Describes the message seatlock.v1.HoldExpired.
+ * Use `create(HoldExpiredSchema)` to create a new message.
+ */
+export const HoldExpiredSchema: GenMessage<HoldExpired> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 3);
+
+/**
+ * ExpireHold was refused: unknown/already-released hold, or its TTL has not elapsed yet.
+ * Operational noise, not shown to buyers.
+ *
+ * @generated from message seatlock.v1.HoldExpireRejected
+ */
+export type HoldExpireRejected = Message<"seatlock.v1.HoldExpireRejected"> & {
+  /**
+   * @generated from field: string performance_id = 1;
+   */
+  performanceId: string;
+
+  /**
+   * @generated from field: string hold_id = 2;
+   */
+  holdId: string;
+
+  /**
+   * @generated from field: seatlock.v1.RejectionReason reason = 3;
+   */
+  reason: RejectionReason;
+};
+
+/**
+ * Describes the message seatlock.v1.HoldExpireRejected.
+ * Use `create(HoldExpireRejectedSchema)` to create a new message.
+ */
+export const HoldExpireRejectedSchema: GenMessage<HoldExpireRejected> = /*@__PURE__*/
+  messageDesc(file_seatlock_v1_events, 4);
 
 /**
  * @generated from message seatlock.v1.SeatsHeldRejected
@@ -129,7 +195,7 @@ export type SeatsHeldRejected = Message<"seatlock.v1.SeatsHeldRejected"> & {
  * Use `create(SeatsHeldRejectedSchema)` to create a new message.
  */
 export const SeatsHeldRejectedSchema: GenMessage<SeatsHeldRejected> = /*@__PURE__*/
-  messageDesc(file_seatlock_v1_events, 3);
+  messageDesc(file_seatlock_v1_events, 5);
 
 /**
  * A hold was refused. Not an error — a normal, expected outcome under contention.
@@ -156,6 +222,16 @@ export enum RejectionReason {
    * @generated from enum value: REJECTION_REASON_PERFORMANCE_ALREADY_SEEDED = 3;
    */
   PERFORMANCE_ALREADY_SEEDED = 3,
+
+  /**
+   * @generated from enum value: REJECTION_REASON_HOLD_NOT_FOUND = 4;
+   */
+  HOLD_NOT_FOUND = 4,
+
+  /**
+   * @generated from enum value: REJECTION_REASON_NOT_YET_EXPIRED = 5;
+   */
+  NOT_YET_EXPIRED = 5,
 }
 
 /**

@@ -42,8 +42,10 @@ export function createEventHandler(queue: WorkQueue): (message: Message) => Prom
           await notify(queue, 'HOLD_EXPIRED', event.performanceId, event.holdId, event.seatIds, meta);
           break;
         case 'HoldExpireRejected':
-          // The timer fired before the writer's clock saw the hold expire; there is no
-          // re-arm, so the hold stays HELD until something else frees it. Visible here only.
+          // Rejected because the workflow's own clock was behind expiresAtMs when the timer
+          // fired (clock stepped back, a different workflow instance, or an early broker
+          // delivery); there is no re-arm, so the hold stays HELD until something else frees
+          // it. Visible here only.
           if (event.reason === 'NOT_YET_EXPIRED') {
             log.warn(
               { performanceId: event.performanceId, holdId: event.holdId, reason: event.reason },

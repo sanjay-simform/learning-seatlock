@@ -111,12 +111,16 @@ OPEN, parked (not fixed):
 - `ensureTopics` cannot alter existing topics (client has no `alterConfigs`).
 - `EventConsumer.stop()` does not drain in-flight handlers.
 - The Phase 2 k6 oversell proof is still not run.
-- **(A) Hold stuck forever** if `ExpireHold` is rejected `NOT_YET_EXPIRED` (workflow clock behind
-  api-gateway by more than the 1s margin) or its produce exhausts retries into the DLQ. The DLQ half
+- **(A) Hold stuck forever** if `ExpireHold` is rejected `NOT_YET_EXPIRED` (workflow arms the timer and
+  stamps `ExpireHold.nowMs` from the same clock, so api-gateway/workflow skew cancels out; realistic
+  triggers are the workflow host clock stepping backwards between arming and firing, the timer
+  consumed by another workflow instance whose clock is behind, or early broker delivery) or its produce exhausts retries into the DLQ. The DLQ half
   is recoverable via `./x dlq requeue hold.expire`; the rejection half is not (only visible as a
   workflow `warn` log). Cheap fix exists — in the expire handler, if `Date.now() <
   timer.expiresAtMs`, republish the timer delayed by the remainder + margin instead of sending
   `ExpireHold` — but it changes the user-approved no-re-arm design. Awaiting the user's decision.
+  Because skew cancels, the guard only helps the clock-step/other-instance/early-fire cases, so its
+  value is modest.
 - **(B) `holdId` doubles as the idempotency key** (Phase 2 design): a retry of the same `holdId`
   after expiry is silently dropped by the idempotency cache, or accepted after a restore from an
   older snapshot (cache not rebuilt from replayed `SeatsHeld`) — inconsistent. The web client mints

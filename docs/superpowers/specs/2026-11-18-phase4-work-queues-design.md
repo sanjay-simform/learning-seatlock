@@ -79,8 +79,10 @@ profile. Update `.claude/rules/infra.md` pins and `.env.example` (`RABBITMQ_URL`
 ## Risks / open items
 
 - Delay-plugin download at image build time (pin version + checksum).
-- Clock: `now` on `ExpireHold` comes from `workflow`; skew vs the writer's `expires_at` yields
-  `NOT_YET_EXPIRED` rejections. Mitigation: `workflow` sets delay slightly past `expires_at`
+- Clock: `now` on `ExpireHold` comes from `workflow`, which also arms the timer on its own clock,
+  so api-gateway/workflow skew cancels out; `NOT_YET_EXPIRED` needs the workflow clock to step
+  backwards, a different workflow instance with a lagging clock, or early broker delivery.
+  Mitigation: `workflow` sets delay slightly past `expires_at`
   (small fixed margin); a rejected expiry is logged, not retried, since the hold stays held until
   a later trigger — decide in the plan whether to re-arm once.
 

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { topicSpecs } from './ensure-topics.js';
 
 describe('topicSpecs', () => {
-  it('matches messaging.md: events infinite, commands 7d, snapshots compacted, equal partitions', () => {
+  it('matches messaging.md: events/saga infinite, commands/saga-commands 7d, snapshots compacted, equal partitions', () => {
     expect(topicSpecs(6)).toEqual([
       { topic: 'seatlock.commands.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '604800000' } },
       { topic: 'seatlock.events.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '-1' } },
       { topic: 'seatlock.snapshots.v1', num_partitions: 6, replication_factor: 1, config: { 'cleanup.policy': 'compact' } },
+      { topic: 'seatlock.saga.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '-1' } },
+      { topic: 'seatlock.saga-commands.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '604800000' } },
     ]);
   });
 });

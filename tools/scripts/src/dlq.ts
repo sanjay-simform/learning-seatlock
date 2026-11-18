@@ -6,7 +6,13 @@
 import { WorkQueue, topology } from '@seatlock/messaging';
 
 const { queues } = topology();
-const byKey = { 'hold.expire': queues.holdExpire, 'notify.email': queues.notifyEmail } as const;
+const byKey = {
+  'hold.expire': queues.holdExpire,
+  'notify.email': queues.notifyEmail,
+  'payment.charge': queues.paymentCharge,
+  'payment.refund': queues.paymentRefund,
+  'payment.timeout': queues.paymentTimeout,
+} as const;
 type Key = keyof typeof byKey;
 
 const [sub, arg] = process.argv.slice(2);

@@ -41,6 +41,10 @@ export function topology(prefix = '') {
     queues: {
       holdExpire: spec('hold.expire', 'hold.expire'),
       notifyEmail: spec('notify.email', 'notify.email'),
+      paymentCharge: spec('payment.charge', 'payment.charge'),
+      paymentRefund: spec('payment.refund', 'payment.refund'),
+      // Delayed-publish target (payment timeout timer), like holdExpire.
+      paymentTimeout: spec('payment.timeout', 'payment.timeout'),
     },
   };
 }

@@ -6,6 +6,9 @@ export const COMMANDS_TOPIC = 'seatlock.commands.v1';
 export const EVENTS_TOPIC = 'seatlock.events.v1';
 export const SNAPSHOTS_TOPIC = 'seatlock.snapshots.v1'; // introduced in Phase 2
 
+export const SAGA_TOPIC = 'seatlock.saga.v1'; // checkout saga facts (Phase 5)
+export const SAGA_COMMANDS_TOPIC = 'seatlock.saga-commands.v1'; // saga inputs (Phase 5)
+
 export const DEV_PARTITION_COUNT = 6;
 
 export function consumerGroup(service: string, purpose: string): string {

@@ -38,6 +38,9 @@
     },
     {
       "path": "./libs/seat-map-codec"
+    },
+    {
+      "path": "./libs/checkout-codec"
     }
   ],
   "compilerOptions": {}

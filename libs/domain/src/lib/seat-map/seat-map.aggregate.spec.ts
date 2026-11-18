@@ -301,7 +301,7 @@ describe('confirm + cancel', () => {
     const events = spec.given([seed, held('h1', ['A-1', 'A-2'], 5000)]).when(confirm('h1', 4999));
     expect(events).toEqual([confirmed('h1', ['A-1', 'A-2'])]);
     const after = [seed, held('h1', ['A-1', 'A-2'], 5000), ...events];
-    // SOLD: not holdable, not expirable
+    // SOLD seats are no longer holdable
     expect(spec.given(after).when(holdA1)[0]?.type).toBe('SeatsHeldRejected');
   });
 
@@ -314,9 +314,26 @@ describe('confirm + cancel', () => {
   });
 
   it('confirm for unknown or other holder -> HOLD_NOT_FOUND, other holder untouched', () => {
-    const given = [seed, held('h1', ['A-1'], 5000)];
-    expect(spec.given(given).when(confirm('h2', 1))).toEqual(confirmRejected('h2'));
-    expect(spec.given(given).when(confirm('h1', 1))).toEqual([confirmed('h1', ['A-1'])]);
+    const given = [seed, held('h1', ['A-1'], 5000), held('h2', ['A-2'], 5000)];
+    expect(spec.given(given).when(confirm('h3', 1))).toEqual(confirmRejected('h3'));
+    const events = spec.given(given).when(confirm('h1', 1));
+    expect(events).toEqual([confirmed('h1', ['A-1'])]);
+    // h2's seat is untouched: still HELD under h2, so h2 can still be confirmed/expired
+    const after = [...given, ...events];
+    expect(spec.given(after).when(confirm('h2', 1))).toEqual([confirmed('h2', ['A-2'])]);
+    expect(spec.given(after).when(expire('h2'))).toEqual([
+      { type: 'HoldExpired', performanceId: 'p1', seatIds: ['A-2'], holdId: 'h2' },
+    ]);
+  });
+
+  it('partially SOLD hold confirms only the still-HELD seat', () => {
+    const given = [seed, held('h1', ['A-1', 'A-2']), confirmed('h1', ['A-1'])];
+    expect(spec.given(given).when(confirm('h1', 1))).toEqual([confirmed('h1', ['A-2'])]);
+  });
+
+  it('mixed expiry on one hold -> HOLD_NOT_FOUND', () => {
+    const given = [seed, held('h1', ['A-1'], 5000), held('h1', ['A-2'], 9000)];
+    expect(spec.given(given).when(confirm('h1', 6000))).toEqual(confirmRejected('h1'));
   });
 
   it('confirm is idempotent for SOLD same hold', () => {

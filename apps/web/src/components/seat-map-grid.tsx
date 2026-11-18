@@ -35,7 +35,9 @@ export function SeatMapGrid({ seats, selected, onToggle }: SeatMapGridProps) {
               .sort((a, b) => parseSeatId(a.seatId).col - parseSeatId(b.seatId).col)
               .map((seat) => {
                 const isSelected = selected.has(seat.seatId);
-                const isHeld = seat.status === 'HELD';
+                const isHeld = seat.status !== 'AVAILABLE'; // HELD, SOLD, CANCELLED: not selectable
+                const isSold = seat.status === 'SOLD';
+                const isCancelled = seat.status === 'CANCELLED';
                 return (
                   <button
                     key={seat.seatId}
@@ -46,6 +48,8 @@ export function SeatMapGrid({ seats, selected, onToggle }: SeatMapGridProps) {
                     className={cn(
                       'size-9 rounded-md border text-xs font-medium transition-colors',
                       isHeld && 'cursor-not-allowed border-transparent bg-muted text-muted-foreground',
+                      isSold && 'bg-destructive/20 text-destructive',
+                      isCancelled && 'line-through opacity-50',
                       !isHeld && isSelected && 'border-primary bg-primary text-primary-foreground',
                       !isHeld && !isSelected && 'border-input bg-background hover:bg-accent',
                     )}

@@ -8,7 +8,7 @@ export interface SeatMapRow {
   readonly seatId: string;
   readonly section: string;
   readonly priceTierId: string;
-  readonly status: 'AVAILABLE' | 'HELD';
+  readonly status: 'AVAILABLE' | 'HELD' | 'SOLD' | 'CANCELLED';
   readonly holdId: string | null;
 }
 
@@ -54,7 +54,10 @@ export function parseSeatMapHash(hash: Record<string, string>): Record<string, S
     });
     switch (attr) {
       case 'status':
-        seats[seatId] = { ...row, status: value === 'HELD' ? 'HELD' : 'AVAILABLE' };
+        seats[seatId] = {
+          ...row,
+          status: value === 'HELD' || value === 'SOLD' || value === 'CANCELLED' ? value : 'AVAILABLE',
+        };
         break;
       case 'section':
         seats[seatId] = { ...row, section: value };
@@ -76,4 +79,14 @@ export function releaseFields(seatIds: readonly string[]): string[] {
     fields.push(`${seatId}.status`, 'AVAILABLE', `${seatId}.holdId`, '');
   }
   return fields;
+}
+
+/** ReservationConfirmed: SOLD keeps the holdId (it is the order's hold). */
+export function soldFields(seatIds: readonly string[], holdId: string): string[] {
+  return seatIds.flatMap((seatId) => [`${seatId}.status`, 'SOLD', `${seatId}.holdId`, holdId]);
+}
+
+/** PerformanceCancelled: seat is void, not re-sellable; clears holdId. */
+export function cancelFields(seatIds: readonly string[]): string[] {
+  return seatIds.flatMap((seatId) => [`${seatId}.status`, 'CANCELLED', `${seatId}.holdId`, '']);
 }

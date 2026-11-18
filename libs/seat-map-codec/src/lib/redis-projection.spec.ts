@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdFields, parseSeatMapHash, releaseFields, seedFields } from './redis-projection.js';
+import { cancelFields, holdFields, parseSeatMapHash, releaseFields, seedFields, soldFields } from './redis-projection.js';
 
 function fieldsToHash(fields: readonly string[]): Record<string, string> {
   const hash: Record<string, string> = {};
@@ -49,5 +49,14 @@ describe('redis seat-map projection encoding', () => {
     const seat = parseSeatMapHash({ 'A-1.status': 'AVAILABLE', 'A-1.holdId': '' })['A-1'];
     expect(seat?.status).toBe('AVAILABLE');
     expect(seat?.holdId).toBeNull();
+  });
+
+  it('sold keeps holdId; cancelled clears it', () => {
+    let hash = fieldsToHash(seedFields([{ seatId: 'A-1', section: 's', priceTierId: 't' }, { seatId: 'A-2', section: 's', priceTierId: 't' }]));
+    hash = { ...hash, ...fieldsToHash(holdFields(['A-1', 'A-2'], 'h1')), ...fieldsToHash(soldFields(['A-1'], 'h1')) };
+    hash = { ...hash, ...fieldsToHash(cancelFields(['A-2'])) };
+    const parsed = parseSeatMapHash(hash);
+    expect(parsed['A-1']).toMatchObject({ status: 'SOLD', holdId: 'h1' });
+    expect(parsed['A-2']).toMatchObject({ status: 'CANCELLED', holdId: null });
   });
 });

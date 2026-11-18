@@ -4,10 +4,13 @@
 
 import { create } from '@bufbuild/protobuf';
 import {
+  HoldConfirmRejectedSchema,
   HoldExpiredSchema,
   HoldExpireRejectedSchema,
+  PerformanceCancelledSchema,
   PerformanceSeedRejectedSchema,
   PerformanceSeededSchema,
+  ReservationConfirmedSchema,
   SeatsHeldRejectedSchema,
   SeatsHeldSchema,
   type Envelope,
@@ -75,6 +78,32 @@ export function encodeEvent(event: DomainEvent, meta: EnvelopeMeta): PackedEnvel
         }),
         meta,
       );
+    case 'ReservationConfirmed':
+      return packEnvelope(
+        ReservationConfirmedSchema,
+        create(ReservationConfirmedSchema, {
+          performanceId: event.performanceId,
+          seatIds: [...event.seatIds],
+          holdId: event.holdId,
+        }),
+        meta,
+      );
+    case 'HoldConfirmRejected':
+      return packEnvelope(
+        HoldConfirmRejectedSchema,
+        create(HoldConfirmRejectedSchema, {
+          performanceId: event.performanceId,
+          holdId: event.holdId,
+          reason: reasonToWire(event.reason),
+        }),
+        meta,
+      );
+    case 'PerformanceCancelled':
+      return packEnvelope(
+        PerformanceCancelledSchema,
+        create(PerformanceCancelledSchema, { performanceId: event.performanceId, seatIds: [...event.seatIds] }),
+        meta,
+      );
   }
 }
 
@@ -129,6 +158,20 @@ export function decodeEvent(envelope: Envelope): DomainEvent | undefined {
         holdId: msg.holdId,
         reason,
       };
+    }
+    case ReservationConfirmedSchema.typeName: {
+      const msg = unpackPayload(envelope, ReservationConfirmedSchema);
+      return { type: 'ReservationConfirmed', performanceId: msg.performanceId, seatIds: msg.seatIds, holdId: msg.holdId };
+    }
+    case HoldConfirmRejectedSchema.typeName: {
+      const msg = unpackPayload(envelope, HoldConfirmRejectedSchema);
+      const reason = reasonFromWire(msg.reason);
+      if (!reason) return undefined;
+      return { type: 'HoldConfirmRejected', performanceId: msg.performanceId, holdId: msg.holdId, reason };
+    }
+    case PerformanceCancelledSchema.typeName: {
+      const msg = unpackPayload(envelope, PerformanceCancelledSchema);
+      return { type: 'PerformanceCancelled', performanceId: msg.performanceId, seatIds: msg.seatIds };
     }
     default:
       return undefined;

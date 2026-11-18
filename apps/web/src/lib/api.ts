@@ -7,7 +7,7 @@ export interface Seat {
   readonly seatId: string;
   readonly section: string;
   readonly priceTierId: string;
-  readonly status: 'AVAILABLE' | 'HELD';
+  readonly status: 'AVAILABLE' | 'HELD' | 'SOLD' | 'CANCELLED';
   readonly holdId: string | null;
 }
 

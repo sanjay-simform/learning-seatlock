@@ -44,6 +44,23 @@ export function seatProjectionRepository(dataSource: DataSource) {
       );
       return result.affected ?? 0;
     },
+
+    /** ReservationConfirmed: HELD -> SOLD (keeps holdId). Partial UPDATE, idempotent. */
+    async markSold(performanceId: string, seatIds: readonly string[], holdId: string): Promise<number> {
+      if (seatIds.length === 0) return 0;
+      const result = await repo.update({ performanceId, seatId: In([...seatIds]) }, { status: 'SOLD', holdId });
+      return result.affected ?? 0;
+    },
+
+    /** PerformanceCancelled: seats void, hold cleared. Partial UPDATE, idempotent. */
+    async markCancelled(performanceId: string, seatIds: readonly string[]): Promise<number> {
+      if (seatIds.length === 0) return 0;
+      const result = await repo.update(
+        { performanceId, seatId: In([...seatIds]) },
+        { status: 'CANCELLED', holdId: null },
+      );
+      return result.affected ?? 0;
+    },
   };
 }
 

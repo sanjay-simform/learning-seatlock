@@ -19,7 +19,7 @@ export class SeatProjectionEntity {
   priceTierId!: string;
 
   @Column('text')
-  status!: 'AVAILABLE' | 'HELD';
+  status!: 'AVAILABLE' | 'HELD' | 'SOLD' | 'CANCELLED';
 
   @Column('text', { name: 'hold_id', nullable: true })
   holdId!: string | null;

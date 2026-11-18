@@ -32,6 +32,16 @@ describe('command codec round-trips', () => {
     expect(decoded).toEqual(command);
   });
 
+  it('ConfirmReservation', () => {
+    const command: Command = { type: 'ConfirmReservation', performanceId: 'perf-1', holdId: 'hold-1', nowMs: 1_700_000_002_000 };
+    expect(decodeCommand(unpackEnvelope(encodeCommand(command, meta).bytes))).toEqual(command);
+  });
+
+  it('CancelPerformance', () => {
+    const command: Command = { type: 'CancelPerformance', performanceId: 'perf-1', requestedAtMs: 1_700_000_003_000 };
+    expect(decodeCommand(unpackEnvelope(encodeCommand(command, meta).bytes))).toEqual(command);
+  });
+
   it('mirrors correlation/causation into headers', () => {
     const command: Command = {
       type: 'HoldSeats',
@@ -122,5 +132,20 @@ describe('unknown wire types', () => {
       { type: 'HoldExpireRejected', performanceId: 'p', holdId: 'h', reason: 'NOT_YET_EXPIRED' },
     ] as const;
     for (const e of events) expect(decodeEvent(unpackEnvelope(encodeEvent(e, meta).bytes))).toEqual(e);
+  });
+
+  it('ReservationConfirmed', () => {
+    const event: DomainEvent = { type: 'ReservationConfirmed', performanceId: 'perf-1', seatIds: ['A-1', 'A-2'], holdId: 'h1' };
+    expect(decodeEvent(unpackEnvelope(encodeEvent(event, meta).bytes))).toEqual(event);
+  });
+
+  it('HoldConfirmRejected', () => {
+    const event: DomainEvent = { type: 'HoldConfirmRejected', performanceId: 'perf-1', holdId: 'h1', reason: 'HOLD_NOT_FOUND' };
+    expect(decodeEvent(unpackEnvelope(encodeEvent(event, meta).bytes))).toEqual(event);
+  });
+
+  it('PerformanceCancelled', () => {
+    const event: DomainEvent = { type: 'PerformanceCancelled', performanceId: 'perf-1', seatIds: ['A-1'] };
+    expect(decodeEvent(unpackEnvelope(encodeEvent(event, meta).bytes))).toEqual(event);
   });
 });

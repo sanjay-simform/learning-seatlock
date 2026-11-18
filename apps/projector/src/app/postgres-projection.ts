@@ -59,9 +59,30 @@ export function createPostgresProjectionHandler(repo: SeatProjectionRepository):
           }
           break;
         }
+        case 'ReservationConfirmed': {
+          const affected = await repo.markSold(event.performanceId, event.seatIds, event.holdId);
+          if (affected !== event.seatIds.length) {
+            log.error(
+              { performanceId: event.performanceId, seatIds: event.seatIds, affected },
+              'markSold affected fewer rows than expected -- projection is missing a seed row',
+            );
+          }
+          break;
+        }
+        case 'PerformanceCancelled': {
+          const affected = await repo.markCancelled(event.performanceId, event.seatIds);
+          if (affected !== event.seatIds.length) {
+            log.error(
+              { performanceId: event.performanceId, seatIds: event.seatIds, affected },
+              'markCancelled affected fewer rows than expected -- projection is missing a seed row',
+            );
+          }
+          break;
+        }
         case 'PerformanceSeedRejected':
         case 'SeatsHeldRejected':
         case 'HoldExpireRejected':
+        case 'HoldConfirmRejected':
           break; // rejections carry no projection change
       }
 

@@ -27,6 +27,15 @@ describe('snapshot codec round-trips', () => {
     expect('expiresAtMs' in (decoded?.seats['A-2'] ?? {})).toBe(false);
   });
 
+  it('PartitionSnapshot keeps SOLD (holdId, no expiry) and CANCELLED seats', () => {
+    const seats: Record<string, SeatState> = {
+      'A-1': { status: 'SOLD', section: 's', priceTierId: 't', holdId: 'h1' },
+      'A-2': { status: 'CANCELLED', section: 's', priceTierId: 't' },
+    };
+    const packed = encodePartitionSnapshot({ performanceId: 'p', seats, offset: 1 }, meta);
+    expect(decodePartitionSnapshot(unpackEnvelope(packed.bytes))?.seats).toEqual(seats);
+  });
+
   it('IdempotencyKeysSnapshot', () => {
     const packed = encodeIdempotencyKeys({ partition: 2, keys: ['k1', 'k2'], offset: 42 }, meta);
     const decoded = decodeIdempotencyKeys(unpackEnvelope(packed.bytes));

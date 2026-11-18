@@ -3,7 +3,12 @@
 // libs/domain — is where wire and domain types meet.
 
 import { create } from '@bufbuild/protobuf';
-import { ExpireHoldSchema, HoldSeatsSchema, SeedPerformanceSchema, type Envelope } from '@seatlock/contracts';
+import {
+  CancelPerformanceSchema,
+  ConfirmReservationSchema,
+  ExpireHoldSchema, HoldSeatsSchema, SeedPerformanceSchema,
+  type Envelope,
+} from '@seatlock/contracts';
 import type { Command } from '@seatlock/domain';
 import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
 
@@ -51,6 +56,25 @@ export function encodeCommand(command: Command, meta: EnvelopeMeta): PackedEnvel
         }),
         meta,
       );
+    case 'ConfirmReservation':
+      return packEnvelope(
+        ConfirmReservationSchema,
+        create(ConfirmReservationSchema, {
+          performanceId: command.performanceId,
+          holdId: command.holdId,
+          requestedAtMs: BigInt(command.nowMs),
+        }),
+        meta,
+      );
+    case 'CancelPerformance':
+      return packEnvelope(
+        CancelPerformanceSchema,
+        create(CancelPerformanceSchema, {
+          performanceId: command.performanceId,
+          requestedAtMs: BigInt(command.requestedAtMs),
+        }),
+        meta,
+      );
   }
 }
 
@@ -81,6 +105,19 @@ export function decodeCommand(envelope: Envelope): Command | undefined {
     case ExpireHoldSchema.typeName: {
       const msg = unpackPayload(envelope, ExpireHoldSchema);
       return { type: 'ExpireHold', performanceId: msg.performanceId, holdId: msg.holdId, nowMs: Number(msg.nowMs) };
+    }
+    case ConfirmReservationSchema.typeName: {
+      const msg = unpackPayload(envelope, ConfirmReservationSchema);
+      return {
+        type: 'ConfirmReservation',
+        performanceId: msg.performanceId,
+        holdId: msg.holdId,
+        nowMs: Number(msg.requestedAtMs),
+      };
+    }
+    case CancelPerformanceSchema.typeName: {
+      const msg = unpackPayload(envelope, CancelPerformanceSchema);
+      return { type: 'CancelPerformance', performanceId: msg.performanceId, requestedAtMs: Number(msg.requestedAtMs) };
     }
     default:
       return undefined;

@@ -5,11 +5,15 @@ import { CommandProducerService } from './command-producer.service.js';
 import { HoldSeatsDto } from './hold-seats.dto.js';
 import { SeatmapQueryService } from './seatmap-query.service.js';
 
+// Upper bound: one day keeps the expiry timer well inside the delayed-message
+// exchange's x-delay range and the proto's int32 ttlSeconds.
+const MAX_HOLD_TTL_SECONDS = 86_400;
+
 function readHoldTtlSeconds(): number {
   const raw = process.env['HOLD_TTL_SECONDS'] ?? '300';
   const ttl = Number(raw);
-  if (!Number.isInteger(ttl) || ttl <= 0) {
-    throw new Error(`HOLD_TTL_SECONDS must be a positive integer, got "${raw}"`);
+  if (!Number.isInteger(ttl) || ttl <= 0 || ttl > MAX_HOLD_TTL_SECONDS) {
+    throw new Error(`HOLD_TTL_SECONDS must be an integer in 1..${MAX_HOLD_TTL_SECONDS}, got "${raw}"`);
   }
   return ttl;
 }

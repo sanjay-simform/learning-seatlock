@@ -4,13 +4,13 @@
     {
       "id": 0,
       "subject": "Task 0: Contracts — proto changes and regen",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** Add the wire types for TTL, expiry command/events, new rejection reasons, snapshot `expires_at_ms`, and the two work-queue task messages; regenerate `libs/contracts`.\n\n**Files:**\n- Modify: `proto/seatlock/v1/commands.proto`, `proto/seatlock/v1/events.proto`, `proto/seatlock/v1/snapshots.proto`\n- Create: `proto/seatlock/v1/work.proto`\n- Regenerate: `libs/contracts/src/gen/**` (via `tools/proto/regen.sh`)\n\n**Acceptance Criteria:**\n- [ ] `HoldSeats.ttl_seconds`, `SeatsHeld.expires_at_ms`, `SeatSnapshot.expires_at_ms` exist with the field numbers in Global Constraints\n- [ ] `ExpireHold`, `HoldExpired`, `HoldExpireRejected`, `HoldExpiryTimer`, `NotifyEmail` messages exist; `RejectionReason` has values 4 and 5\n- [ ] `tools/proto/regen.sh` exits 0 and generated TS exports `ExpireHoldSchema`, `HoldExpiredSchema`, `HoldExpireRejectedSchema`, `HoldExpiryTimerSchema`, `NotifyEmailSchema`\n- [ ] `buf breaking --against '.git#branch=main,subdir=proto'` (from `proto/`) exits 0\n\n**Verify:** `tools/proto/regen.sh && (cd proto && ../node_modules/.bin/buf breaking --against '.git#branch=main,subdir=proto') && rg -n \"ExpireHoldSchema|NotifyEmailSchema\" libs/contracts/src` → regen succeeds, breaking exits 0, both symbols found\n\n```json:metadata\n{\"files\":[\"libs/contracts\",\"proto/seatlock/v1/commands.proto\",\"proto/seatlock/v1/events.proto\",\"proto/seatlock/v1/snapshots.proto\",\"proto/seatlock/v1/work.proto\",\"libs/contracts/src/gen/**\",\"tools/proto/regen.sh\",\"tools/proto/regen.sh\",\"proto/\",\"tools/proto/regen.sh && (cd proto && ../node_modules/.bin/buf breaking --against '.git#branch=main,subdir=proto') && rg -n \\\"ExpireHoldSchema|NotifyEmailSchema\\\" libs/contracts/src\"],\"verifyCommand\":\"tools/proto/regen.sh && (cd proto && ../node_modules/.bin/buf breaking --against '.git#branch=main,subdir=proto') && rg -n \\\"ExpireHoldSchema|NotifyEmailSchema\\\" libs/contracts/src\",\"acceptanceCriteria\":[\"`HoldSeats.ttl_seconds`, `SeatsHeld.expires_at_ms`, `SeatSnapshot.expires_at_ms` exist with the field numbers in Global Constraints\",\"`ExpireHold`, `HoldExpired`, `HoldExpireRejected`, `HoldExpiryTimer`, `NotifyEmail` messages exist; `RejectionReason` has values 4 and 5\",\"`tools/proto/regen.sh` exits 0 and generated TS exports `ExpireHoldSchema`, `HoldExpiredSchema`, `HoldExpireRejectedSchema`, `HoldExpiryTimerSchema`, `NotifyEmailSchema`\",\"`buf breaking --against '.git#branch=main,subdir=proto'` (from `proto/`) exits 0\"],\"modelTier\":\"mechanical\"}\n```"
     },
     {
       "id": 1,
       "subject": "Task 1: Domain — TTL and ExpireHold in the seat-map aggregat",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0
       ],
@@ -19,7 +19,7 @@
     {
       "id": 2,
       "subject": "Task 2: Codec — wire ↔ domain for the new types",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0,
         1
@@ -29,7 +29,7 @@
     {
       "id": 3,
       "subject": "Task 3: Projections and realtime — handle HoldExpired",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         2
       ],
@@ -38,7 +38,7 @@
     {
       "id": 4,
       "subject": "Task 4: api-gateway — default hold TTL",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         2
       ],
@@ -47,13 +47,13 @@
     {
       "id": 5,
       "subject": "Task 5: RabbitMQ image with the delayed-message plugin",
-      "status": "pending",
+      "status": "completed",
       "description": "**Goal:** The `rabbitmq` Compose service runs a pinned base image with the pinned delayed-message plugin enabled.\n\n**Files:**\n- Create: `tools/compose/rabbitmq/Dockerfile`\n- Modify: `docker-compose.yml` (rabbitmq service), `.claude/rules/infra.md` (image table)\n\n**Acceptance Criteria:**\n- [ ] Base image is an exact version tag (not `4`/`latest`); plugin release matches the broker's minor version; download is checksum-verified\n- [ ] `docker compose --profile queues up -d --build rabbitmq` becomes healthy\n- [ ] `rabbitmq-plugins list -e` inside the container shows `rabbitmq_delayed_message_exchange`\n- [ ] `infra.md` records the exact base tag and plugin version\n\n**Verify:** `docker compose --profile queues up -d --build rabbitmq && docker compose exec rabbitmq rabbitmq-plugins list -e | rg delayed` → one line containing `rabbitmq_delayed_message_exchange`\n\n```json:metadata\n{\"files\":[\"tools/compose/rabbitmq/Dockerfile\",\".claude/rules/infra.md\"],\"verifyCommand\":\"docker compose --profile queues up -d --build rabbitmq && docker compose exec rabbitmq rabbitmq-plugins list -e | rg delayed\",\"acceptanceCriteria\":[\"Base image is an exact version tag (not `4`/`latest`); plugin release matches the broker's minor version; download is checksum-verified\",\"`docker compose --profile queues up -d --build rabbitmq` becomes healthy\",\"`rabbitmq-plugins list -e` inside the container shows `rabbitmq_delayed_message_exchange`\",\"`infra.md` records the exact base tag and plugin version\"],\"modelTier\":\"standard\"}\n```"
     },
     {
       "id": 6,
       "subject": "Task 6: `WorkQueue` primitive in libs/messaging",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         0,
         5
@@ -63,7 +63,7 @@
     {
       "id": 7,
       "subject": "Task 7: `workflow` service",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         3,
         6,
@@ -74,7 +74,7 @@
     {
       "id": 8,
       "subject": "Task 8: End-to-end expiry test (incl. workflow killed mid-wa",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         4,
         7
@@ -84,7 +84,7 @@
     {
       "id": 9,
       "subject": "Task 9: `./x dlq` and docs",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         6,
         8
@@ -94,7 +94,7 @@
     {
       "id": 10,
       "subject": "Task 10: Full-stack smoke and gate",
-      "status": "pending",
+      "status": "completed",
       "blockedBy": [
         3,
         4,
@@ -105,5 +105,5 @@
       "description": "**Goal:** Prove the whole flow with real services and a real read model, and run the project gate.\n\n**Files:** none (verification only; fixes go to the owning task's files)\n\n**Acceptance Criteria:**\n- [ ] `./x check` exits 0 on the branch\n- [ ] With infra + queues + api-gateway + seat-writer + projector + workflow + realtime-gateway running: seed a performance, `POST /performances/:id/holds` → Redis `HGETALL seatmap:<id>` shows `A-1.status=HELD`; after `HOLD_TTL_SECONDS=5` (+1s margin, polled) it shows `AVAILABLE` and Postgres `seat_projection` row is `AVAILABLE` with null `hold_id`\n- [ ] `logs/workflow.jsonl` contains `notification sent` lines for `HOLD_PLACED` and `HOLD_EXPIRED` for that `holdId` (readiness evidence only — state assertions above are the proof)\n- [ ] Phase 3 independent-projection integration test still passes: `pnpm nx test @seatlock/projector`\n- [ ] No leftover processes/containers beyond compose `infra`+`queues`\n\n**Verify:** `./x check && pnpm nx test @seatlock/projector` → exit 0; smoke evidence captured in the closing report\n\n```json:metadata\n{\"files\":[\"./x check\",\"POST /performances/:id/holds\",\"logs/workflow.jsonl\",\"pnpm nx test @seatlock/projector\",\"./x check && pnpm nx test @seatlock/projector\"],\"verifyCommand\":\"./x check && pnpm nx test @seatlock/projector\",\"acceptanceCriteria\":[\"`./x check` exits 0 on the branch\",\"With infra + queues + api-gateway + seat-writer + projector + workflow + realtime-gateway running: seed a performance, `POST /performances/:id/holds` → Redis `HGETALL seatmap:<id>` shows `A-1.status=HELD`; after `HOLD_TTL_SECONDS=5` (+1s margin, polled) it shows `AVAILABLE` and Postgres `seat_projection` row is `AVAILABLE` with null `hold_id`\",\"`logs/workflow.jsonl` contains `notification sent` lines for `HOLD_PLACED` and `HOLD_EXPIRED` for that `holdId` (readiness evidence only — state assertions above are the proof)\",\"Phase 3 independent-projection integration test still passes: `pnpm nx test @seatlock/projector`\",\"No leftover processes/containers beyond compose `infra`+`queues`\"],\"modelTier\":\"standard\"}\n```"
     }
   ],
-  "lastUpdated": "2026-11-18T04:47:28.687Z"
+  "lastUpdated": "2026-11-18T07:46:54.863Z"
 }

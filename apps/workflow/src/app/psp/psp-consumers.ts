@@ -26,7 +26,7 @@ export async function startPspConsumers(deps: PspConsumerDeps): Promise<{ stop: 
   const { queue, psp, sendSagaCommand, queues: q } = deps;
   // ponytail: delivery counters and slow-result timers are process-local (lost on restart) -- it's a mock.
   const deliveries = new Map<string, number>();
-  const pendingSlow = new Set<string>();
+  const slowSeen = new Set<string>(); // pending or already reported: never schedule a second result
   const timers = new Set<NodeJS.Timeout>();
   const nextDelivery = (id: string): number => {
     const n = (deliveries.get(id) ?? 0) + 1;
@@ -38,16 +38,15 @@ export async function startPspConsumers(deps: PspConsumerDeps): Promise<{ stop: 
     const task = decodeChargeTask(envelope);
     if (!task) throw new Error(`unexpected message type on payment.charge: ${envelope.type}`);
     const paymentId = paymentIdFor(task.orderId);
-    if (pendingSlow.has(paymentId)) return; // slow result already scheduled
+    if (slowSeen.has(paymentId)) return;
     const out = psp.charge(task, nextDelivery(paymentId));
     if (out.kind === 'silent') return;
     const cmd: SagaCommand = { type: 'PaymentResult', orderId: task.orderId, performanceId: task.performanceId, outcome: out.outcome };
     if (out.delayMs !== undefined) {
-      pendingSlow.add(paymentId);
+      slowSeen.add(paymentId);
       const t = setTimeout(() => {
         timers.delete(t);
-        pendingSlow.delete(paymentId);
-        sendSagaCommand(cmd).catch((err: unknown) => log.error({ err, paymentId }, 'slow PaymentResult send failed'));
+        sendSagaCommand(cmd).catch((err: unknown) => log.error({ err, orderId: task.orderId, paymentId }, 'slow PaymentResult send failed'));
       }, out.delayMs);
       t.unref();
       timers.add(t);

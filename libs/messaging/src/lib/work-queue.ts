@@ -19,6 +19,8 @@ import { unpackEnvelope, type PackedEnvelope } from './envelope.js';
 export const RETRY_DELAYS_MS = [1_000, 5_000, 30_000] as const;
 const DEFAULT_PREFETCH = 10;
 const MAX_ERROR_HEADER_CHARS = 500;
+const DEAD_LETTER_HOOK_ATTEMPTS = 3;
+const DEAD_LETTER_HOOK_BACKOFF_MS = 200;
 
 export interface QueueSpec {
   readonly name: string;
@@ -68,7 +70,7 @@ export interface DeadLetter {
 
 type Handler = (envelope: Envelope, raw: ConsumeMessage) => Promise<void>;
 /** Called once a decodable message has been published to the DLX (not on the nack fallback or for undecodable bytes). */
-type DeadLetterHook = (envelope: Envelope, lastError: string) => Promise<void>;
+export type DeadLetterHook = (envelope: Envelope, lastError: string) => Promise<void>;
 
 function messageIdOf(msg: Message): string | undefined {
   const id: unknown = msg.properties.messageId;
@@ -239,10 +241,7 @@ export class WorkQueue {
         return;
       }
       if (envelope && onDeadLetter) {
-        // Already in the DLQ; a failing hook must not lose or duplicate it, so log and ack.
-        await onDeadLetter(envelope, errorText(cause)).catch((err: unknown) =>
-          logError(`onDeadLetter failed on ${queue.name} (messageId=${messageId})`, err),
-        );
+        await this.runDeadLetterHook(queue, messageId, envelope, errorText(cause), onDeadLetter);
       }
       ch.ack(msg);
       return;
@@ -260,6 +259,31 @@ export class WorkQueue {
       return;
     }
     ch.ack(msg);
+  }
+
+  /** The message is already in the DLQ (recoverable via ./x dlq), so exhausting the retries logs and moves on. */
+  private async runDeadLetterHook(
+    queue: QueueSpec,
+    messageId: string | undefined,
+    envelope: Envelope,
+    lastError: string,
+    hook: DeadLetterHook,
+  ): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await hook(envelope, lastError);
+        return;
+      } catch (err) {
+        if (attempt >= DEAD_LETTER_HOOK_ATTEMPTS) {
+          logError(
+            `onDeadLetter failed ${attempt}x on ${queue.name} (messageId=${messageId}, eventId=${envelope.eventId}, correlationId=${envelope.correlationId}); message stays in the DLQ`,
+            err,
+          );
+          return;
+        }
+        await new Promise((r) => setTimeout(r, DEAD_LETTER_HOOK_BACKOFF_MS));
+      }
+    }
   }
 
   /** Current number of messages in the queue's DLQ. */

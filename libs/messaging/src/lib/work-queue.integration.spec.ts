@@ -120,6 +120,49 @@ describe('WorkQueue (live RabbitMQ)', () => {
     expect(await wq.dlqDepth(t.queues.notifyEmail)).toBe(1);
   });
 
+  it('retries a failing onDeadLetter hook: fails twice then succeeds -> 3 calls', async () => {
+    const { wq, t } = await open();
+    let calls = 0;
+    await wq.consume(
+      t.queues.notifyEmail,
+      async () => {
+        throw new Error('always');
+      },
+      {
+        onDeadLetter: async () => {
+          if (++calls < 3) throw new Error('hook down');
+        },
+      },
+    );
+    await wq.publish(t.queues.notifyEmail.routingKey, task());
+    await waitFor(() => (calls === 3 ? true : undefined));
+    await waitFor(async () => ((await wq.dlqDepth(t.queues.notifyEmail)) === 1 ? true : undefined));
+    expect(calls).toBe(3);
+  });
+
+  it('gives up on an always-failing hook after 3 attempts; message acked, stays in the DLQ', async () => {
+    const { wq, t } = await open();
+    let calls = 0;
+    await wq.consume(
+      t.queues.notifyEmail,
+      async () => {
+        throw new Error('always');
+      },
+      {
+        onDeadLetter: async () => {
+          calls++;
+          throw new Error('hook down');
+        },
+      },
+    );
+    await wq.publish(t.queues.notifyEmail.routingKey, task());
+    await waitFor(() => (calls === 3 ? true : undefined));
+    // Bounded settle window to prove no 4th attempt / redelivery (absence, not an effect).
+    await new Promise((r) => setTimeout(r, 800));
+    expect(calls).toBe(3);
+    expect(await wq.dlqDepth(t.queues.notifyEmail)).toBe(1);
+  });
+
   it('runs the handler inside the envelope correlation context', async () => {
     const { wq, t } = await open();
     const seen: (CorrelationContext | undefined)[] = [];

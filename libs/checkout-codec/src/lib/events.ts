@@ -18,7 +18,7 @@ import {
 } from '@seatlock/contracts';
 import type { SagaEvent } from '@seatlock/domain';
 import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
-import { isRefundReason, paymentIdFor, refundIdFor } from './ids.js';
+import { isRefundReason, paymentIdFor, refundIdFor, SagaCodecError } from './ids.js';
 
 export function encodeSagaEvent(event: SagaEvent, meta: EnvelopeMeta): PackedEnvelope {
   const ref = { orderId: event.orderId, performanceId: event.performanceId };
@@ -67,8 +67,9 @@ export function encodeSagaEvent(event: SagaEvent, meta: EnvelopeMeta): PackedEnv
   }
 }
 
-/** undefined for an unknown envelope type or unrecognized enum value (forward-compatible, like
- *  seat-map-codec's decodeEvent). */
+/** undefined ONLY for an unknown envelope type (forward compat). THROWS SagaCodecError when a known
+ *  type carries an unrecognized reason: the saga restores by replaying saga.v1, and silently
+ *  dropping e.g. a RefundRequested would leave the order never REFUNDING (money stuck). */
 export function decodeSagaEvent(envelope: Envelope): SagaEvent | undefined {
   switch (envelope.type) {
     case CheckoutStartedSchema.typeName: {
@@ -92,7 +93,7 @@ export function decodeSagaEvent(envelope: Envelope): SagaEvent | undefined {
     }
     case PaymentFailedSchema.typeName: {
       const m = unpackPayload(envelope, PaymentFailedSchema);
-      if (m.reason !== 'DECLINED') return undefined;
+      if (m.reason !== 'DECLINED') throw new SagaCodecError(`PaymentFailed for order ${m.orderId}: unknown reason "${m.reason}"`);
       return { type: 'PaymentFailed', orderId: m.orderId, performanceId: m.performanceId, reason: m.reason };
     }
     case PaymentUnknownSchema.typeName: {
@@ -109,7 +110,7 @@ export function decodeSagaEvent(envelope: Envelope): SagaEvent | undefined {
     }
     case RefundRequestedSchema.typeName: {
       const m = unpackPayload(envelope, RefundRequestedSchema);
-      if (!isRefundReason(m.reason)) return undefined;
+      if (!isRefundReason(m.reason)) throw new SagaCodecError(`RefundRequested for order ${m.orderId}: unknown reason "${m.reason}"`);
       return { type: 'RefundRequested', orderId: m.orderId, performanceId: m.performanceId, reason: m.reason };
     }
     case OrderRefundedSchema.typeName: {
@@ -122,7 +123,9 @@ export function decodeSagaEvent(envelope: Envelope): SagaEvent | undefined {
     }
     case OrderFailedSchema.typeName: {
       const m = unpackPayload(envelope, OrderFailedSchema);
-      if (m.reason !== 'DECLINED' && m.reason !== 'NOT_CHARGED') return undefined;
+      if (m.reason !== 'DECLINED' && m.reason !== 'NOT_CHARGED') {
+        throw new SagaCodecError(`OrderFailed for order ${m.orderId}: unknown reason "${m.reason}"`);
+      }
       return { type: 'OrderFailed', orderId: m.orderId, performanceId: m.performanceId, reason: m.reason };
     }
     default:

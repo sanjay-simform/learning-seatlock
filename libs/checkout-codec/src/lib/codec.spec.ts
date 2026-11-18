@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { create } from '@bufbuild/protobuf';
-import { RefundResultSchema, PaymentResultSchema, ChargeTaskSchema, RefundTaskSchema, type Envelope } from '@seatlock/contracts';
+import {
+  ChargeTaskSchema,
+  OrderFailedSchema,
+  PaymentFailedSchema,
+  PaymentResultSchema,
+  RefundRequestedSchema,
+  RefundResultSchema,
+  RefundTaskSchema,
+  type Envelope,
+} from '@seatlock/contracts';
 import type { SagaEvent } from '@seatlock/domain';
-import { packEnvelope, unpackEnvelope, type EnvelopeMeta, type Message } from '@seatlock/messaging';
+import { packEnvelope, unpackEnvelope, unpackPayload, type EnvelopeMeta, type Message } from '@seatlock/messaging';
 import { decodeSagaCommand, encodeSagaCommand, type SagaCommand } from './commands.js';
 import { decodeSagaEvent, encodeSagaEvent } from './events.js';
 import { paymentIdFor, refundIdFor, SagaCodecError } from './ids.js';
@@ -27,6 +36,13 @@ describe('saga command codec', () => {
     expect(packed.headers['type']).toBeDefined();
     expect(decodeSagaCommand(unpackEnvelope(packed.bytes))).toEqual(command);
     expect(keyForSagaCommand(command)).toBe('perf-1');
+  });
+
+  it('puts the echoed reason and refundId on the RefundResult wire', () => {
+    const env = unpackEnvelope(encodeSagaCommand({ type: 'RefundResult', ...ref, outcome: 'SUCCEEDED', reason: 'LATE_PAYMENT' }, meta).bytes);
+    const wire = unpackPayload(env, RefundResultSchema);
+    expect(wire.reason).toBe('LATE_PAYMENT');
+    expect(wire.refundId).toBe('o-1:refund:LATE_PAYMENT');
   });
 
   it('returns undefined for an unknown envelope type', () => {
@@ -78,6 +94,21 @@ describe('saga event codec', () => {
     expect(keyForSagaEvent(event)).toBe('perf-1');
   });
 
+  const badEvent = (schema: Parameters<typeof packEnvelope>[0], message: object) =>
+    unpackEnvelope(packEnvelope(schema, message as never, meta).bytes);
+  it('throws on a known type with an unrecognized reason', () => {
+    expect(() => decodeSagaEvent(badEvent(RefundRequestedSchema, create(RefundRequestedSchema, { ...ref, reason: 'NOPE' })))).toThrow(
+      SagaCodecError,
+    );
+    expect(() => decodeSagaEvent(badEvent(RefundRequestedSchema, create(RefundRequestedSchema, ref)))).toThrow(SagaCodecError);
+    expect(() => decodeSagaEvent(badEvent(PaymentFailedSchema, create(PaymentFailedSchema, { ...ref, reason: 'EXPIRED' })))).toThrow(
+      SagaCodecError,
+    );
+    expect(() => decodeSagaEvent(badEvent(OrderFailedSchema, create(OrderFailedSchema, { ...ref, reason: 'X' })))).toThrow(
+      SagaCodecError,
+    );
+  });
+
   it('returns undefined for an unknown type', () => {
     const env = { ...unpackEnvelope(encodeSagaEvent(events[0] as SagaEvent, meta).bytes), type: 'x.Unknown' } as Envelope;
     expect(decodeSagaEvent(env)).toBeUndefined();
@@ -90,12 +121,14 @@ describe('PSP task codec', () => {
     const env = unpackEnvelope(encodeChargeTask(task, meta).bytes);
     expect(decodeChargeTask(env)).toEqual(task);
     expect(env.type).toBe(ChargeTaskSchema.typeName);
+    expect(unpackPayload(env, ChargeTaskSchema).paymentId).toBe('o-1');
   });
   it('RefundTask round-trips and carries refundId', () => {
     const task = { ...ref, reason: 'LATE_PAYMENT' as const };
     const env = unpackEnvelope(encodeRefundTask(task, meta).bytes);
     expect(decodeRefundTask(env)).toEqual(task);
     expect(env.type).toBe(RefundTaskSchema.typeName);
+    expect(unpackPayload(env, RefundTaskSchema).refundId).toBe('o-1:refund:LATE_PAYMENT');
   });
   it('decode returns undefined for another type, throws on an empty reason', () => {
     expect(decodeChargeTask(unpackEnvelope(encodeRefundTask({ ...ref, reason: 'HOLD_LOST' }, meta).bytes))).toBeUndefined();

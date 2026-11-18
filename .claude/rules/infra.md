@@ -23,7 +23,7 @@ Pin exact versions — never `latest`. Resolved during Phase 1, recorded here:
 | Kafka | `apache/kafka:4.1.1` (KRaft, single node) | `KAFKA_HEAP_OPTS=-Xmx512m -Xms512m`. No ZooKeeper |
 | Postgres | `postgres:17-alpine` | `shared_buffers=128MB` |
 | Redis | `redis:8-alpine` | AGPLv3 build, `--appendonly no` in dev |
-| RabbitMQ | `rabbitmq:4-management-alpine` | delayed-message plugin added when Phase 4 needs it |
+| RabbitMQ | `seatlock/rabbitmq:4.2.9-delayed`, built from `tools/compose/rabbitmq/Dockerfile` on `rabbitmq:4.2.9-management-alpine` + delayed-message plugin `4.2.0` (sha256-verified) | plugin has no 4.3/4.4 release; base pinned to 4.2.x to match its minor |
 
 ## Ports
 

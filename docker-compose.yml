@@ -65,7 +65,9 @@ services:
       retries: 20
 
   rabbitmq:
-    image: rabbitmq:4-management-alpine
+    build:
+      context: tools/compose/rabbitmq
+    image: seatlock/rabbitmq:4.2.9-delayed
     profiles: [queues, full]
     ports:
       - '5672:5672'

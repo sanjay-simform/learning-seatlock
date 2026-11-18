@@ -1,7 +1,7 @@
 // Pure domain types for the checkout saga. Independent of the protobuf wire types in
 // @seatlock/contracts (proto/seatlock/v1/saga.proto) — the workflow codec maps between them.
-// paymentId (= orderId) and refundId (= orderId:refund) are derived by the codec, not carried
-// here (design §Decision 4).
+// paymentId (= orderId) and refundId (= `${orderId}:refund:${reason}`) are derived by the codec,
+// not carried here; PSP refund idempotency is keyed by refundId.
 
 export type OrderStatus =
   | 'PENDING_PAYMENT'
@@ -66,6 +66,8 @@ export interface RefundResult {
   readonly type: 'RefundResult';
   readonly orderId: string;
   readonly outcome: 'SUCCEEDED' | 'NOT_CHARGED';
+  /** The RefundRequested reason this result answers (echoed by the PSP adapter). */
+  readonly reason: RefundReason;
 }
 
 export interface PaymentTimeoutElapsed {
@@ -141,7 +143,7 @@ export interface PaymentSucceeded extends OrderRef {
 }
 export interface PaymentFailed extends OrderRef {
   readonly type: 'PaymentFailed';
-  readonly reason: string;
+  readonly reason: 'DECLINED';
 }
 export interface PaymentUnknown extends OrderRef {
   readonly type: 'PaymentUnknown';

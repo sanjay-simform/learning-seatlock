@@ -32,6 +32,8 @@ message RefundResult {
   string performance_id = 2;
   string refund_id = 3;
   string outcome = 4;
+  // The RefundRequested reason this result answers (echoed from RefundTask.reason).
+  string reason = 5;
 }
 
 // A delayed timer fired without a PaymentResult for this attempt.
@@ -137,4 +139,6 @@ message RefundTask {
   string performance_id = 2;
   string refund_id = 3;
   string payment_id = 4;
+  // RefundRequested reason; refund_id = "<order_id>:refund:<reason>".
+  string reason = 5;
 }

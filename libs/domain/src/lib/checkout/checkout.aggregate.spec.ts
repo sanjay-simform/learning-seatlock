@@ -35,8 +35,16 @@ const failed = (reason: 'DECLINED' | 'NOT_CHARGED'): SagaEvent => ({ type: 'Orde
 
 const paySucceeded: SagaInput = { type: 'PaymentResult', orderId: 'o1', outcome: 'SUCCEEDED' };
 const payDeclined: SagaInput = { type: 'PaymentResult', orderId: 'o1', outcome: 'DECLINED' };
-const refundOk: SagaInput = { type: 'RefundResult', orderId: 'o1', outcome: 'SUCCEEDED' };
-const refundNotCharged: SagaInput = { type: 'RefundResult', orderId: 'o1', outcome: 'NOT_CHARGED' };
+type Reason = 'PAYMENT_UNKNOWN' | 'HOLD_LOST' | 'PERFORMANCE_CANCELLED' | 'LATE_PAYMENT';
+const refundOkFor = (reason: Reason): SagaInput => ({ type: 'RefundResult', orderId: 'o1', outcome: 'SUCCEEDED', reason });
+const notChargedFor = (reason: Reason): SagaInput => ({
+  type: 'RefundResult',
+  orderId: 'o1',
+  outcome: 'NOT_CHARGED',
+  reason,
+});
+const refundOk = refundOkFor('PAYMENT_UNKNOWN');
+const refundNotCharged = notChargedFor('PAYMENT_UNKNOWN');
 const timeout = (attempt: number): SagaInput => ({ type: 'PaymentTimeoutElapsed', orderId: 'o1', attempt });
 const reservationConfirmed: SagaInput = {
   type: 'ReservationConfirmed',
@@ -57,6 +65,18 @@ const notChargedRun = [...unknownRun, failed('NOT_CHARGED')];
 const fold = (events: readonly SagaEvent[]): SagaState =>
   events.reduce(checkoutMachine.apply, checkoutMachine.initial);
 const statusAfter = (events: readonly SagaEvent[]) => fold(events)['o1']?.status;
+
+/** Drive the machine from inputs (decide -> apply), returning the final state and event log. */
+function run(inputs: readonly SagaInput[], from: readonly SagaEvent[] = []) {
+  let state = fold(from);
+  const log: SagaEvent[] = [...from];
+  for (const input of inputs) {
+    const events = checkoutMachine.decide(state, input);
+    log.push(...events);
+    state = events.reduce(checkoutMachine.apply, state);
+  }
+  return { state, log };
+}
 
 describe('checkout saga — happy path', () => {
   it('StartCheckout starts the order and requests payment attempt 1', () => {
@@ -124,9 +144,9 @@ describe('checkout saga — hold lost', () => {
   });
 
   it('the HOLD_LOST refund completes as OrderRefunded', () => {
-    const run = [...paid, refundRequested('HOLD_LOST')];
-    expect(spec.given(run).when(refundOk)).toEqual([refunded]);
-    expect(statusAfter([...run, refunded])).toBe('REFUNDED');
+    const given = [...paid, refundRequested('HOLD_LOST')];
+    expect(spec.given(given).when(refundOkFor('HOLD_LOST'))).toEqual([refunded]);
+    expect(statusAfter([...given, refunded])).toBe('REFUNDED');
   });
 
   it('HoldExpired is informational (no-op) in every state', () => {
@@ -136,10 +156,17 @@ describe('checkout saga — hold lost', () => {
     }
   });
 
-  it('refund NOT_CHARGED for a non-unknown refund is an anomaly and fails the order', () => {
-    expect(spec.given([...paid, refundRequested('HOLD_LOST')]).when(refundNotCharged)).toEqual([
-      failed('NOT_CHARGED'),
-    ]);
+  it('NOT_CHARGED for an order with an observed charge never concludes it: stays REFUNDING', () => {
+    const given = [...paid, refundRequested('HOLD_LOST')];
+    expect(spec.given(given).when(notChargedFor('HOLD_LOST'))).toEqual([]);
+    expect(statusAfter(given)).toBe('REFUNDING');
+    expect(pendingEffects(fold(given))).toEqual([{ type: 'Refund', ...ref, reason: 'HOLD_LOST' }]);
+  });
+
+  it('a stale RefundResult answering a different refund reason is a no-op', () => {
+    const given = [...paid, refundRequested('HOLD_LOST')];
+    expect(spec.given(given).when(refundOkFor('PERFORMANCE_CANCELLED'))).toEqual([]);
+    expect(spec.given(given).when(notChargedFor('PAYMENT_UNKNOWN'))).toEqual([]);
   });
 });
 
@@ -169,10 +196,10 @@ describe('checkout saga — performance cancelled', () => {
   });
 
   it('cancel while pending: late payment is refunded via HOLD_LOST', () => {
-    expect(spec.given(pending).when(cancelled)).toEqual([]);
-    expect(spec.given(pending).when(paySucceeded)).toEqual([succeeded, confirmRequested]);
     // seat-writer answers the ConfirmReservation with HoldConfirmRejected (seats CANCELLED)
-    expect(spec.given(paid).when(holdConfirmRejected)).toEqual([refundRequested('HOLD_LOST')]);
+    const { state, log } = run([start, cancelled, paySucceeded, holdConfirmRejected]);
+    expect(log).toEqual([...pending, succeeded, confirmRequested, refundRequested('HOLD_LOST')]);
+    expect(state['o1']).toMatchObject({ status: 'REFUNDING', refundReason: 'HOLD_LOST', chargeObserved: true });
   });
 
   it('cancel with an order already refunding is a no-op for it', () => {
@@ -261,9 +288,26 @@ describe('checkout saga — late success never leaks a charge', () => {
   });
 
   it('the LATE_PAYMENT refund completes as OrderRefunded', () => {
-    const run = [...notChargedRun, ...lateRefund];
-    expect(spec.given(run).when(refundOk)).toEqual([refunded]);
-    expect(statusAfter([...run, refunded])).toBe('REFUNDED');
+    const given = [...notChargedRun, ...lateRefund];
+    expect(spec.given(given).when(refundOkFor('LATE_PAYMENT'))).toEqual([refunded]);
+    expect(statusAfter([...given, refunded])).toBe('REFUNDED');
+  });
+
+  it('(i) the original PAYMENT_UNKNOWN refund answering NOT_CHARGED after a late success is ignored', () => {
+    const { state, log } = run([paySucceeded, refundNotCharged], unknownRun);
+    expect(log).toEqual([...unknownRun, ...lateRefund]);
+    expect(state['o1']).toMatchObject({ status: 'REFUNDING', refundReason: 'LATE_PAYMENT', chargeObserved: true });
+    expect(pendingEffects(state)).toEqual([{ type: 'Refund', ...ref, reason: 'LATE_PAYMENT' }]);
+  });
+
+  it('(ii) a redelivered NOT_CHARGED after the late success does not flip the order back to FAILED', () => {
+    const { state, log } = run([paySucceeded, refundNotCharged], notChargedRun);
+    expect(log).toEqual([...notChargedRun, ...lateRefund]);
+    expect(state['o1']?.status).toBe('REFUNDING');
+  });
+
+  it('NOT_CHARGED for the LATE_PAYMENT refund itself stays REFUNDING (charge was observed)', () => {
+    expect(spec.given([...notChargedRun, ...lateRefund]).when(notChargedFor('LATE_PAYMENT'))).toEqual([]);
   });
 
   it('a second SUCCEEDED after the late refund was requested is a no-op', () => {
@@ -305,27 +349,13 @@ describe('checkout saga — apply and replay', () => {
   });
 
   it('replaying the emitted events of a happy run yields CONFIRMED', () => {
-    const inputs = [start, paySucceeded, reservationConfirmed];
-    let state = checkoutMachine.initial;
-    const log: SagaEvent[] = [];
-    for (const input of inputs) {
-      const events = checkoutMachine.decide(state, input);
-      log.push(...events);
-      state = events.reduce(checkoutMachine.apply, state);
-    }
+    const { state, log } = run([start, paySucceeded, reservationConfirmed]);
     expect(state['o1']?.status).toBe('CONFIRMED');
     expect(fold(log)).toEqual(state);
   });
 
   it('replaying the emitted events of a refund run yields REFUNDED', () => {
-    const inputs = [start, timeout(1), timeout(2), timeout(3), refundOk];
-    let state = checkoutMachine.initial;
-    const log: SagaEvent[] = [];
-    for (const input of inputs) {
-      const events = checkoutMachine.decide(state, input);
-      log.push(...events);
-      state = events.reduce(checkoutMachine.apply, state);
-    }
+    const { state, log } = run([start, timeout(1), timeout(2), timeout(3), refundOk]);
     expect(state['o1']?.status).toBe('REFUNDED');
     expect(fold(log)).toEqual(state);
   });
@@ -360,13 +390,31 @@ describe('checkout saga — effects', () => {
       [paid, holdConfirmRejected],
       [confirmedRun, cancelled],
       [notChargedRun, paySucceeded],
+      // two orders: o1 CONFIRMED, o2 PAID, o3 still PENDING_PAYMENT (owes a charge, untouched)
+      [
+        [
+          ...confirmedRun,
+          { ...started, orderId: 'o2', holdId: 'h2' },
+          { type: 'PaymentRequested', orderId: 'o2', performanceId: 'p1', attempt: 1 },
+          { type: 'PaymentSucceeded', orderId: 'o2', performanceId: 'p1' },
+          { type: 'ConfirmRequested', orderId: 'o2', performanceId: 'p1', holdId: 'h2' },
+          { ...started, orderId: 'o3', holdId: 'h3' },
+          { type: 'PaymentRequested', orderId: 'o3', performanceId: 'p1', attempt: 1 },
+        ],
+        cancelled,
+      ],
     ];
     for (const [given, input] of transitions) {
       const before = fold(given);
       const events = checkoutMachine.decide(before, input);
       const after = events.reduce(checkoutMachine.apply, before);
       expect(events.length).toBeGreaterThan(0);
-      expect(effectsFor(events, after)).toEqual(pendingEffects(after));
+      const live = effectsFor(events, after);
+      for (const orderId of new Set(events.map((e) => e.orderId))) {
+        const mine = (effects: readonly { orderId: string }[]) => effects.filter((e) => e.orderId === orderId);
+        expect(mine(live)).toEqual(mine(pendingEffects(after)));
+      }
+      expect(new Set(live.map((e) => e.orderId))).toEqual(new Set(events.map((e) => e.orderId)));
     }
   });
 

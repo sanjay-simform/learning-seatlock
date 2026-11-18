@@ -177,7 +177,11 @@ describe('PartitionedCommandConsumer with multiple topics against live Kafka', (
   /** Replays the log: what each member owns now, asserting the invariants on the way. */
   function owned(): Map<string, Set<number>> {
     const owner = new Map<string, Set<number>>();
-    const of = (m: string): Set<number> => owner.get(m) ?? owner.set(m, new Set()).get(m)!;
+    const of = (m: string): Set<number> => {
+      const set = owner.get(m) ?? new Set<number>();
+      owner.set(m, set);
+      return set;
+    };
     for (const e of log) {
       if (e.kind === 'restore') {
         expect(of(e.member).has(e.partition), `${e.member} restored ${e.partition} twice`).toBe(false);
@@ -224,6 +228,23 @@ describe('PartitionedCommandConsumer with multiple topics against live Kafka', (
     expect(() => new PartitionedCommandConsumer({ ...base, topics: [] })).toThrow(/exactly one/);
     expect(() => new PartitionedCommandConsumer({ ...base, topic: topicA, topics: [topicB] })).toThrow(/exactly one/);
   });
+
+  it('start() rejects topics whose partition counts differ', async () => {
+    const odd = `seatlock.test.pcc-multi-odd.${runId}`;
+    await createTopic(brokers, odd, PARTITIONS + 1);
+    try {
+      const c = new PartitionedCommandConsumer({
+        brokers,
+        groupId: `${multiGroupId}.odd`,
+        topics: [topicA, odd],
+        restorePartition: async () => undefined,
+        onMessage: async () => undefined,
+      });
+      await expect(c.start()).rejects.toThrow(/same partition count .*=3, .*=4/);
+    } finally {
+      await deleteTopic(brokers, odd);
+    }
+  }, 30_000);
 
   it('co-assigns partition p of both topics, restores once per number, survives a member leaving, commits', async () => {
     const producer = new KafkaProducer({ 'bootstrap.servers': brokers });

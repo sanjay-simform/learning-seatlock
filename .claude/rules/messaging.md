@@ -113,6 +113,15 @@ route and log without deserializing the payload.
   same-count topics goes to one member. So restore/revoke dedupe by number. Proven live (two
   topics, two members); a per-(topic,partition) restore fails that spec. Never switch this group
   to `cooperative-sticky` without incremental assign handling.
+- **`PartitionedCommandConsumer` rebalance rules** (unit-proven with a faked librdkafka,
+  `partitioned-command-consumer.spec.ts`): a revoke waits for any in-flight restore (which then
+  never `assign()`s, because its generation is stale) and for the in-flight handler before
+  `onPartitionsRevoked`. Queued messages are skipped via a `serving` flag that the revoke callback
+  clears synchronously. `pump()` awaits the chain before each `consume()`, so at most one batch is
+  in memory. Never stamp batches with a generation counter that ASSIGN also bumps: a `consume()`
+  issued before the ASSIGN callback legitimately returns post-`assign()` messages, and dropping
+  them loses them until the next rebalance (found live). Multi-topic `start()` throws if the
+  topics' partition counts differ.
 
 ## Consumer rules
 

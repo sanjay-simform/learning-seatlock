@@ -75,6 +75,20 @@ export class PartitionedCommandConsumer {
   private stopping = false;
   private pumping: Promise<void> = Promise.resolve();
   private readonly topics: string[];
+  // Bumped on EVERY assign/revoke callback: a restore whose generation is stale
+  // (a revoke arrived mid-restore) must not assign().
+  private generation = 0;
+  private restoring: Promise<void> = Promise.resolve();
+  // True only between assign() (after restore) and the next revoke callback.
+  // Gates every message: ones queued at revoke time, and ones the fetcher still
+  // returns before unassign(), must not run (the partition may already be owned
+  // elsewhere). Not a per-batch generation stamp: a consume() issued before an
+  // ASSIGN callback legitimately returns messages fetched after assign(), and
+  // dropping those loses them (position advanced, offset uncommitted) -- found
+  // live. Messages of an older assignment never reach a newer one: revoke()
+  // drains the chain before unassign(), and librdkafka's assignment op-version
+  // barrier discards fetches from before (un)assign().
+  private serving = false;
 
   constructor(private readonly options: PartitionedCommandConsumerOptions) {
     const { topic, topics } = options;
@@ -118,6 +132,14 @@ export class PartitionedCommandConsumer {
       this.consumer.connect();
     });
 
+    if (this.topics.length > 1) {
+      try {
+        await this.assertSamePartitionCount();
+      } catch (err) {
+        await new Promise<void>((resolve) => this.consumer.disconnect(() => resolve()));
+        throw err;
+      }
+    }
     this.consumer.subscribe(this.topics);
     this.consumer.setDefaultConsumeTimeout(CONSUME_TIMEOUT_MS);
     this.pumping = this.pump();
@@ -126,6 +148,28 @@ export class PartitionedCommandConsumer {
       console.error('[PartitionedCommandConsumer] fatal: consume failed', err);
       process.exit(1);
     });
+  }
+
+  /** Range co-assigns partition p of every topic only when the counts match; a
+   *  mismatch would silently give one member p of topic A and another p of B. */
+  private async assertSamePartitionCount(): Promise<void> {
+    const counts = await Promise.all(
+      this.topics.map(
+        (topic) =>
+          new Promise<number>((resolve, reject) =>
+            this.consumer.getMetadata({ topic, timeout: 10_000 }, (err, metadata) => {
+              if (err) return reject(err);
+              const found = metadata.topics.find((t) => t.name === topic);
+              if (!found || found.partitions.length === 0) return reject(new Error(`topic ${topic} does not exist`));
+              resolve(found.partitions.length);
+            }),
+          ),
+      ),
+    );
+    if (new Set(counts).size > 1) {
+      const detail = this.topics.map((t, i) => `${t}=${counts[i]}`).join(', ');
+      throw new Error(`PartitionedCommandConsumer: topics must have the same partition count (${detail})`);
+    }
   }
 
   /** Batch consume, one call in flight -- NOT flowing mode ('data' + consume()).
@@ -139,6 +183,9 @@ export class PartitionedCommandConsumer {
         this.consumer.consume(BATCH_SIZE, (err, batch) => (err ? reject(err) : resolve(batch))),
       );
       for (const message of messages) this.enqueue(message);
+      // Backpressure: never fetch the next batch before this one is handled, so
+      // the in-memory queue is bounded by BATCH_SIZE.
+      await this.processingChain;
     }
   }
 
@@ -174,15 +221,25 @@ export class PartitionedCommandConsumer {
   }
 
   private async handle(message: Message): Promise<void> {
+    // Revoked since it was fetched. Not committed -> the next owner gets it.
+    if (!this.serving) return;
     await this.options.onMessage(message);
     this.consumer.commitMessage(message);
   }
 
   private onRebalance(err: LibrdKafkaError, assignments: Assignment[]): void {
     if (err.code === CODES.ERRORS.ERR__ASSIGN_PARTITIONS) {
+      const generation = ++this.generation;
       if (this.stopping) return; // assign() during/after close would throw
-      void this.assignAfterRestore(assignments);
+      this.restoring = this.assignAfterRestore(assignments, generation);
+      this.restoring.catch((restoreErr: unknown) => {
+        // eslint-disable-next-line no-console
+        console.error('[PartitionedCommandConsumer] fatal: partition restore failed', restoreErr);
+        process.exit(1);
+      });
     } else if (err.code === CODES.ERRORS.ERR__REVOKE_PARTITIONS) {
+      this.generation++; // an in-flight restore is now stale
+      this.serving = false; // synchronously: every queued message is now stale
       this.revoking = this.revoke(assignments);
       this.revoking.catch((revokeErr: unknown) => {
         // A failed revoke (e.g. snapshot write) must not leave the partition
@@ -194,12 +251,17 @@ export class PartitionedCommandConsumer {
     }
   }
 
+  /** Never hands the caller a half-built or mid-command partition: waits for an
+   *  in-flight restore (it will not assign -- its generation is stale) and for
+   *  the in-flight handler (queued ones skip as stale) before the revoke callback. */
   private async revoke(assignments: Assignment[]): Promise<void> {
+    await this.restoring.catch(() => undefined); // its failure is fatal on its own path
+    await this.processingChain.catch(() => undefined); // likewise
     await this.options.onPartitionsRevoked?.(partitionNumbers(assignments));
     this.consumer.unassign();
   }
 
-  private async assignAfterRestore(assignments: Assignment[]): Promise<void> {
+  private async assignAfterRestore(assignments: Assignment[], generation: number): Promise<void> {
     // Sequential on purpose: keeps restore load predictable and the logs readable.
     // Parallelizing is safe (each partition's state is independent) if startup
     // time on many partitions ever becomes the bottleneck.
@@ -208,7 +270,10 @@ export class PartitionedCommandConsumer {
     for (const partition of partitionNumbers(assignments)) {
       await this.options.restorePartition(partition);
     }
-    if (this.stopping) return; // stop() raced the restore: nothing to serve, assign() after close throws
+    // stop() raced the restore (assign() after close throws), or a revoke arrived
+    // meanwhile: assigning now would serve partitions this member no longer owns.
+    if (this.stopping || generation !== this.generation) return;
     this.consumer.assign(assignments);
+    this.serving = true;
   }
 }

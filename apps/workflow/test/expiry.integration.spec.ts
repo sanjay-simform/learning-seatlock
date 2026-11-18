@@ -7,7 +7,7 @@
 //      not in workflow's memory) -- and is not merely re-armed from Kafka on restart.
 // Isolation: RUN_ID-prefixed performanceIds/holdIds, RabbitMQ topology prefix
 // and workflow consumer group. Only workflow is killed mid-test: a SIGKILLed
-// seat-writer would stall its shared group for session.timeout.ms (45s).
+// seat-writer would stall its shared group for session.timeout.ms (6s).
 
 import type { ChildProcess } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -137,7 +137,7 @@ describe('hold expiry end to end', () => {
     let t = Date.now();
     writer = spawnService('@seatlock/seat-writer', { PORT: String(WRITER_PORT) });
     // /health is up before partitions are restored; wait for readiness, not liveness.
-    // Up to ~45s extra if a previous run SIGKILLed a writer (dead member's session timeout).
+    // Up to ~6s extra if a previous run SIGKILLed a writer (dead member's session timeout).
     await waitFor(
       async () => {
         const ready = (await health(WRITER_PORT))?.['readyPartitions'];

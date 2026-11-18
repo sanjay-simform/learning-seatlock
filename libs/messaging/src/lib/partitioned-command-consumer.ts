@@ -50,6 +50,8 @@ export class PartitionedCommandConsumer {
   // (see architecture.md#why-single-writer). A real bug caught by running
   // this for real: two competing HoldSeats for the same seat both succeeded.
   private processingChain: Promise<void> = Promise.resolve();
+  private revoking: Promise<void> = Promise.resolve();
+  private stopping = false;
 
   constructor(private readonly options: PartitionedCommandConsumerOptions) {
     const topicConfig: ConsumerTopicConfig = { 'auto.offset.reset': 'earliest' };
@@ -57,6 +59,20 @@ export class PartitionedCommandConsumer {
       'bootstrap.servers': options.brokers,
       'group.id': options.groupId,
       'enable.auto.commit': false,
+      // librdkafka's default is 45s: a crashed (SIGKILLed) writer's member then
+      // holds every partition that long before a restarted writer is assigned
+      // anything -- the whole time no command is processed. 6s is the broker's
+      // own minimum (group.min.session.timeout.ms), same as event-consumer.ts.
+      // A slow restorePartition() cannot trip it: heartbeats come from
+      // librdkafka's internal thread, the native rebalance_cb only queues the
+      // event to JS and returns, and max.poll.interval.ms (default 300s) is
+      // satisfied by the native consume-loop thread, which keeps polling while
+      // JS restores (assign() is deferred, so those polls simply return
+      // nothing). Proven by partitioned-command-consumer.integration.spec.ts (a
+      // restore 2.5x longer than the session, no revoke, assigned once).
+      'session.timeout.ms': 6_000,
+      // Kafka's guidance: at most 1/3 of the session timeout (default 3s is 1/2).
+      'heartbeat.interval.ms': 2_000,
       rebalance_cb: (err: LibrdKafkaError, assignments: Assignment[]) =>
         this.onRebalance(err, assignments),
     };
@@ -77,8 +93,16 @@ export class PartitionedCommandConsumer {
     this.consumer.consume();
   }
 
-  stop(): Promise<void> {
-    return new Promise((resolve) => this.consumer.disconnect(() => resolve()));
+  /** Graceful leave: finish the in-flight command, then disconnect. librdkafka's
+   *  close() delivers the revoke rebalance and blocks until the app unassigns,
+   *  so disconnect() completes only after revoke() (onPartitionsRevoked ->
+   *  revoke-time snapshot -> unassign) has run; close then sends LeaveGroup, so a
+   *  restarted writer is assigned at once instead of after the session timeout. */
+  async stop(): Promise<void> {
+    this.stopping = true; // later deliveries stay uncommitted -> redelivered to the next owner
+    await this.processingChain;
+    await new Promise<void>((resolve) => this.consumer.disconnect(() => resolve()));
+    await this.revoking;
   }
 
   /** Chains onto the running tail instead of firing independently -- this IS
@@ -87,6 +111,7 @@ export class PartitionedCommandConsumer {
    *  chain per-partition is the natural optimization if that ever throttles
    *  throughput, but never remove the chaining itself. */
   private enqueue(message: Message): void {
+    if (this.stopping) return;
     this.processingChain = this.processingChain.then(() => this.handle(message));
     this.processingChain.catch((err: unknown) => {
       // An uncommitted offset here must never let a later message's commit
@@ -105,9 +130,17 @@ export class PartitionedCommandConsumer {
 
   private onRebalance(err: LibrdKafkaError, assignments: Assignment[]): void {
     if (err.code === CODES.ERRORS.ERR__ASSIGN_PARTITIONS) {
+      if (this.stopping) return; // assign() during/after close would throw
       void this.assignAfterRestore(assignments);
     } else if (err.code === CODES.ERRORS.ERR__REVOKE_PARTITIONS) {
-      void this.revoke(assignments);
+      this.revoking = this.revoke(assignments);
+      this.revoking.catch((revokeErr: unknown) => {
+        // A failed revoke (e.g. snapshot write) must not leave the partition
+        // half-released -- same crash-loudly policy as enqueue().
+        // eslint-disable-next-line no-console
+        console.error('[PartitionedCommandConsumer] fatal: partition revoke failed', revokeErr);
+        process.exit(1);
+      });
     }
   }
 
@@ -123,6 +156,7 @@ export class PartitionedCommandConsumer {
     for (const assignment of assignments) {
       await this.options.restorePartition(assignment.partition);
     }
+    if (this.stopping) return; // stop() raced the restore: nothing to serve, assign() after close throws
     this.consumer.assign(assignments);
   }
 }

@@ -10,6 +10,10 @@ async function bootstrap() {
 
   const app = await NestFactory.create(AppModule);
   app.useWebSocketAdapter(new RedisIoAdapter(app));
+  // Without this, SIGTERM kills the process with its Kafka consumer still a group
+  // member until the session timeout (kafkajs default 30s); app.close() makes the
+  // microservice disconnect, which leaves the group. useProcessExit: exit 0.
+  app.enableShutdownHooks(['SIGTERM', 'SIGINT'], { useProcessExit: true });
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.KAFKA,
     options: {

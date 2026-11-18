@@ -27,13 +27,17 @@ import {
 import { HoldSeatsSchema, SeedPerformanceSchema } from '@seatlock/contracts';
 import { create } from '@bufbuild/protobuf';
 import { decodeEvent } from '@seatlock/seat-map-codec';
+// Test-only, read-only group introspection (same exception as libs/messaging's ensure-topics spec).
+import { Kafka, logLevel } from 'kafkajs';
+import { readSnapshot } from '../src/app/snapshot-store.js';
 import { brokers, testRunId } from './test-helpers.js';
 
 const PARTITION = 0;
 const PORT = 3004;
-// A cold writer restores every partition before serving any; after a SIGKILL the dead
-// member also holds the group until librdkafka's default 45s session timeout.
-const READY_TIMEOUT_MS = 90_000;
+// Measured: partition 0 READY ~11-12s cold, ~9s after a SIGKILL (the dead member's
+// 6s session timeout elapses while the new writer boots). 30s is ~2.5x that, and
+// still fails loudly if the session timeout regresses to librdkafka's 45s default.
+const READY_TIMEOUT_MS = 30_000;
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 // The nx binary directly, not `pnpm nx` -- pnpm is not a reliable process-tree root.
 const NX_BIN = path.join(REPO_ROOT, 'node_modules/.bin/nx');
@@ -49,8 +53,8 @@ function spawnWriter(): ChildProcess {
   });
 }
 
-/** SIGKILL the whole process group and wait for the top-level process to exit. */
-function killGroup(proc: ChildProcess | undefined): Promise<void> {
+/** Signal the whole process group (SIGKILL by default) and wait for the top-level process to exit. */
+function killGroup(proc: ChildProcess | undefined, signal: NodeJS.Signals = 'SIGKILL'): Promise<void> {
   return new Promise((resolve) => {
     if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) {
       resolve();
@@ -58,7 +62,7 @@ function killGroup(proc: ChildProcess | undefined): Promise<void> {
     }
     proc.once('exit', () => resolve());
     try {
-      process.kill(-proc.pid, 'SIGKILL');
+      process.kill(-proc.pid, signal);
     } catch {
       resolve(); // already gone
     }
@@ -195,4 +199,35 @@ describe('kill-the-writer mid-flight recovery', () => {
     expect(held.length).toBe(1); // no oversell
     expect(missing).toEqual([]); // no lost command
   }, 240_000);
+
+  it('SIGTERM leaves the group at once and writes the revoke-time snapshot', async () => {
+    // Runs after the restart above: this writer replayed and processed partition 0's
+    // events, so its revoke has a snapshot to write.
+    expect((await readyPartitions())?.includes(PARTITION), 'writer from the previous test must be serving').toBe(true);
+
+    await killGroup(writer, 'SIGTERM');
+
+    // A graceful LeaveGroup empties the group immediately; a member that just died
+    // would linger for the 6s session timeout, so 3s tells the two apart.
+    const admin = new Kafka({ clientId: 'kill-the-writer-spec', brokers: [brokers()], logLevel: logLevel.NOTHING }).admin();
+    await admin.connect();
+    try {
+      const commandsGroup = consumerGroup('seat-writer', 'commands');
+      await waitFor(
+        async () => {
+          const { groups } = await admin.describeGroups([commandsGroup]);
+          return groups[0]?.members.length === 0 ? true : undefined;
+        },
+        3_000,
+        `${commandsGroup} to have no members after SIGTERM`,
+      );
+    } finally {
+      await admin.disconnect();
+    }
+
+    // The revoke-time snapshot covers every event this writer appended or replayed.
+    const lag = await getConsumerLag({ brokers: brokers(), groupId: consumerGroup('seat-writer', 'commands'), topic: EVENTS_TOPIC });
+    const eventsEnd = lag.partitions.find((p) => p.partition === PARTITION)?.highWaterMarkOffset;
+    expect((await readSnapshot(brokers(), PARTITION)).offset).toBe((eventsEnd ?? 0) - 1);
+  }, 60_000);
 });

@@ -49,8 +49,19 @@ export function createPostgresProjectionHandler(repo: SeatProjectionRepository):
           }
           break;
         }
+        case 'HoldExpired': {
+          const affected = await repo.markAvailable(event.performanceId, event.seatIds);
+          if (affected !== event.seatIds.length) {
+            log.error(
+              { performanceId: event.performanceId, seatIds: event.seatIds, affected },
+              'markAvailable affected fewer rows than expected -- projection is missing a seed row',
+            );
+          }
+          break;
+        }
         case 'PerformanceSeedRejected':
         case 'SeatsHeldRejected':
+        case 'HoldExpireRejected':
           break; // rejections carry no projection change
       }
 

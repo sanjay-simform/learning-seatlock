@@ -34,6 +34,16 @@ export function seatProjectionRepository(dataSource: DataSource) {
       const result = await repo.update({ performanceId, seatId: In([...seatIds]) }, { status: 'HELD', holdId });
       return result.affected ?? 0;
     },
+
+    /** Inverse of markHeld, for HoldExpired. Partial UPDATE, idempotent (running it twice is a no-op). */
+    async markAvailable(performanceId: string, seatIds: readonly string[]): Promise<number> {
+      if (seatIds.length === 0) return 0;
+      const result = await repo.update(
+        { performanceId, seatId: In([...seatIds]) },
+        { status: 'AVAILABLE', holdId: null },
+      );
+      return result.affected ?? 0;
+    },
   };
 }
 

@@ -39,8 +39,15 @@ export class RealtimeProjectionController {
               event.seatIds.map((seatId) => ({ seatId, status: 'HELD' as const, holdId: event.holdId })),
             );
             break;
+          case 'HoldExpired':
+            this.gateway.pushDelta(
+              event.performanceId,
+              event.seatIds.map((seatId) => ({ seatId, status: 'AVAILABLE' as const, holdId: null })),
+            );
+            break;
           case 'PerformanceSeedRejected':
           case 'SeatsHeldRejected':
+          case 'HoldExpireRejected':
             break; // nothing to push -- the acting client already sees the REST response
         }
         this.log.info({ eventType: event.type, performanceId: event.performanceId }, 'pushed to room');

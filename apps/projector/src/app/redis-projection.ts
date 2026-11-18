@@ -4,7 +4,7 @@
 
 import type { Message, Redis } from '@seatlock/messaging';
 import { seatMapRedisKey, unpackEnvelope } from '@seatlock/messaging';
-import { decodeEvent, holdFields, seedFields } from '@seatlock/seat-map-codec';
+import { decodeEvent, holdFields, releaseFields, seedFields } from '@seatlock/seat-map-codec';
 import { createLogger, runWithCorrelation } from '@seatlock/logging';
 
 const log = createLogger({ service: 'projector-redis' });
@@ -30,8 +30,12 @@ export function createRedisProjectionHandler(redis: Redis): (message: Message) =
         case 'SeatsHeld':
           await redis.hset(seatMapRedisKey(event.performanceId), holdFields(event.seatIds, event.holdId));
           break;
+        case 'HoldExpired':
+          await redis.hset(seatMapRedisKey(event.performanceId), releaseFields(event.seatIds));
+          break;
         case 'PerformanceSeedRejected':
         case 'SeatsHeldRejected':
+        case 'HoldExpireRejected':
           break; // rejections carry no projection change
       }
 

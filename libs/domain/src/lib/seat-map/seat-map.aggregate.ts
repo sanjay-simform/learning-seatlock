@@ -42,6 +42,7 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
           return [rejectHold(command, 'SEAT_NOT_AVAILABLE')];
         }
       }
+      const ttl = command.ttlSeconds ?? 0;
       return [
         {
           type: 'SeatsHeld',
@@ -49,6 +50,28 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
           seatIds: command.seatIds,
           holdId: command.holdId,
           heldAtMs: command.requestedAtMs,
+          ...(ttl > 0 ? { expiresAtMs: command.requestedAtMs + ttl * 1000 } : {}),
+        },
+      ];
+    }
+
+    case 'ExpireHold': {
+      // ponytail: O(seats in partition) scan per expiry; index holdId -> keys if profiling shows it matters.
+      const prefix = `${command.performanceId}::`;
+      const held = Object.entries(state).filter(
+        ([key, seat]) => key.startsWith(prefix) && seat.status === 'HELD' && seat.holdId === command.holdId,
+      );
+      if (held.length === 0) return [rejectExpire(command, 'HOLD_NOT_FOUND')];
+      const expired = held.every(
+        ([, seat]) => seat.expiresAtMs !== undefined && command.nowMs >= seat.expiresAtMs,
+      );
+      if (!expired) return [rejectExpire(command, 'NOT_YET_EXPIRED')];
+      return [
+        {
+          type: 'HoldExpired',
+          performanceId: command.performanceId,
+          seatIds: held.map(([key]) => key.slice(prefix.length)),
+          holdId: command.holdId,
         },
       ];
     }
@@ -76,13 +99,34 @@ export function apply(state: SeatMapState, event: DomainEvent): SeatMapState {
         const key = seatKey(event.performanceId, seatId);
         const seat = next[key];
         if (!seat) continue; // defensive only — decide() never allows this
-        next[key] = { ...seat, status: 'HELD', holdId: event.holdId };
+        next[key] = {
+          ...seat,
+          status: 'HELD',
+          holdId: event.holdId,
+          ...(event.expiresAtMs !== undefined ? { expiresAtMs: event.expiresAtMs } : {}),
+        };
+      }
+      return next;
+    }
+
+    case 'HoldExpired': {
+      const next: Record<string, SeatState> = { ...state };
+      for (const seatId of event.seatIds) {
+        const key = seatKey(event.performanceId, seatId);
+        const seat = next[key];
+        if (!seat || seat.holdId !== event.holdId) continue; // defensive: never free someone else's hold
+        next[key] = {
+          status: 'AVAILABLE',
+          section: seat.section,
+          priceTierId: seat.priceTierId,
+        };
       }
       return next;
     }
 
     case 'PerformanceSeedRejected':
     case 'SeatsHeldRejected':
+    case 'HoldExpireRejected':
       return state; // rejections carry no state change
   }
 }
@@ -98,4 +142,11 @@ function rejectHold(
     holdId: command.holdId,
     reason,
   };
+}
+
+function rejectExpire(
+  command: Extract<Command, { type: 'ExpireHold' }>,
+  reason: 'HOLD_NOT_FOUND' | 'NOT_YET_EXPIRED',
+): DomainEvent {
+  return { type: 'HoldExpireRejected', performanceId: command.performanceId, holdId: command.holdId, reason };
 }

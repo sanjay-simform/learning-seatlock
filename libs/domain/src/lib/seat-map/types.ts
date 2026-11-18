@@ -15,6 +15,7 @@ export interface SeatState {
   readonly section: string;
   readonly priceTierId: string;
   readonly holdId?: string;
+  readonly expiresAtMs?: number;
 }
 
 /**
@@ -34,7 +35,9 @@ export function seatKey(performanceId: string, seatId: string): string {
 export type RejectionReason =
   | 'SEAT_NOT_AVAILABLE'
   | 'SEAT_UNKNOWN'
-  | 'PERFORMANCE_ALREADY_SEEDED';
+  | 'PERFORMANCE_ALREADY_SEEDED'
+  | 'HOLD_NOT_FOUND'
+  | 'NOT_YET_EXPIRED';
 
 // --- Commands (imperative, may be rejected) ---
 
@@ -51,9 +54,17 @@ export interface HoldSeatsCommand {
   readonly seatIds: readonly string[];
   readonly holdId: string;
   readonly requestedAtMs: number;
+  readonly ttlSeconds?: number;
 }
 
-export type Command = SeedPerformanceCommand | HoldSeatsCommand;
+export interface ExpireHoldCommand {
+  readonly type: 'ExpireHold';
+  readonly performanceId: string;
+  readonly holdId: string;
+  readonly nowMs: number;
+}
+
+export type Command = SeedPerformanceCommand | HoldSeatsCommand | ExpireHoldCommand;
 
 // --- Events (past-tense facts, never rejected — a "rejected" event is still a
 // fact: the fact that the command was refused) ---
@@ -76,6 +87,7 @@ export interface SeatsHeldEvent {
   readonly seatIds: readonly string[];
   readonly holdId: string;
   readonly heldAtMs: number;
+  readonly expiresAtMs?: number;
 }
 
 export interface SeatsHeldRejectedEvent {
@@ -86,8 +98,24 @@ export interface SeatsHeldRejectedEvent {
   readonly reason: RejectionReason;
 }
 
+export interface HoldExpiredEvent {
+  readonly type: 'HoldExpired';
+  readonly performanceId: string;
+  readonly seatIds: readonly string[];
+  readonly holdId: string;
+}
+
+export interface HoldExpireRejectedEvent {
+  readonly type: 'HoldExpireRejected';
+  readonly performanceId: string;
+  readonly holdId: string;
+  readonly reason: RejectionReason;
+}
+
 export type DomainEvent =
   | PerformanceSeededEvent
   | PerformanceSeedRejectedEvent
   | SeatsHeldEvent
-  | SeatsHeldRejectedEvent;
+  | SeatsHeldRejectedEvent
+  | HoldExpiredEvent
+  | HoldExpireRejectedEvent;

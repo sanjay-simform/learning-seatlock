@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { specFor } from '../../testing/machine-spec.js';
 import { seatMapMachine } from './seat-map.machine.js';
-import type { DomainEvent, SeatDef } from './types.js';
+import type { Command, DomainEvent, SeatDef } from './types.js';
 
 const seats: readonly SeatDef[] = [
   { seatId: 'A-1', section: 'orchestra', priceTierId: 'tier-standard' },
@@ -175,5 +175,85 @@ describe('seat-map aggregate', () => {
         reason: 'SEAT_NOT_AVAILABLE',
       },
     ]);
+  });
+});
+
+describe('hold expiry', () => {
+  const seed: DomainEvent = {
+    type: 'PerformanceSeeded',
+    performanceId: 'p1',
+    seats: [
+      { seatId: 'A-1', section: 's', priceTierId: 't' },
+      { seatId: 'A-2', section: 's', priceTierId: 't' },
+    ],
+  };
+  const held = (holdId: string, expiresAtMs?: number): DomainEvent => ({
+    type: 'SeatsHeld',
+    performanceId: 'p1',
+    seatIds: ['A-1', 'A-2'],
+    holdId,
+    heldAtMs: 1000,
+    ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
+  });
+  const expired = (holdId: string): DomainEvent => ({
+    type: 'HoldExpired',
+    performanceId: 'p1',
+    seatIds: ['A-1', 'A-2'],
+    holdId,
+  });
+  const expire = (holdId: string, nowMs: number): Command => ({ type: 'ExpireHold', performanceId: 'p1', holdId, nowMs });
+  const rejected = (holdId: string, reason: 'HOLD_NOT_FOUND' | 'NOT_YET_EXPIRED') => [
+    { type: 'HoldExpireRejected', performanceId: 'p1', holdId, reason },
+  ];
+
+  it('HoldSeats with ttl sets expiresAtMs', () => {
+    const events = spec.given([seed]).when({
+      type: 'HoldSeats', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h1', requestedAtMs: 1000, ttlSeconds: 30,
+    });
+    expect(events).toEqual([
+      { type: 'SeatsHeld', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h1', heldAtMs: 1000, expiresAtMs: 31000 },
+    ]);
+  });
+
+  it('HoldSeats without ttl has no expiresAtMs', () => {
+    const [e] = spec.given([seed]).when({
+      type: 'HoldSeats', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h1', requestedAtMs: 1000,
+    });
+    expect(e).toEqual({ type: 'SeatsHeld', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h1', heldAtMs: 1000 });
+  });
+
+  it('ExpireHold at/after expiry frees the seats', () => {
+    expect(spec.given([seed, held('h1', 5000)]).when(expire('h1', 5000))).toEqual([expired('h1')]);
+  });
+
+  it('ExpireHold before expiry is rejected NOT_YET_EXPIRED', () => {
+    expect(spec.given([seed, held('h1', 5000)]).when(expire('h1', 4999))).toEqual(rejected('h1', 'NOT_YET_EXPIRED'));
+  });
+
+  it('ExpireHold on a hold with no expiry is rejected NOT_YET_EXPIRED', () => {
+    expect(spec.given([seed, held('h1')]).when(expire('h1', 999999))).toEqual(rejected('h1', 'NOT_YET_EXPIRED'));
+  });
+
+  it('ExpireHold for unknown hold is rejected HOLD_NOT_FOUND', () => {
+    expect(spec.given([seed]).when(expire('nope', 1))).toEqual(rejected('nope', 'HOLD_NOT_FOUND'));
+  });
+
+  it('duplicate ExpireHold after expiry is HOLD_NOT_FOUND', () => {
+    expect(spec.given([seed, held('h1', 5000), expired('h1')]).when(expire('h1', 6000))).toEqual(
+      rejected('h1', 'HOLD_NOT_FOUND'),
+    );
+  });
+
+  it('stale ExpireHold never frees a later holder', () => {
+    expect(
+      spec.given([seed, held('h1', 5000), expired('h1'), held('h2', 99999)]).when(expire('h1', 6000)),
+    ).toEqual(rejected('h1', 'HOLD_NOT_FOUND'));
+  });
+
+  it('after expiry the seat can be held again', () => {
+    const events = spec.given([seed, held('h1', 5000), expired('h1')]).when({
+      type: 'HoldSeats', performanceId: 'p1', seatIds: ['A-1'], holdId: 'h2', requestedAtMs: 7000,
+    });
+    expect(events[0]?.type).toBe('SeatsHeld');
   });
 });

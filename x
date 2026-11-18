@@ -15,7 +15,9 @@ context (ripwire first — project hard rule)
   body <Symbol>          full source of Symbol
 
 repo
-  check                  lint + typecheck + unit tests on affected projects
+  check                  lint + typecheck + tests on affected projects (base: $NX_BASE, else
+                          main if it exists, else master). Integration specs need infra +
+                          queues up and ports 3002-3004 free
   lag [group]            per-partition + total consumer-group lag on seatlock.events.v1
                           (default group: seatlock.projector.seatmap)
   dlq [requeue <queue>]  list RabbitMQ dead letters (hold.expire|notify.email) / move them back to the work queue
@@ -66,6 +68,9 @@ case "$cmd" in
     ;;
   check)
     [[ -f package.json ]] || { echo "workspace not scaffolded yet (Phase 1)" >&2; exit 1; }
+    # Nx defaults the affected base to `main`; this repo's default branch is `master`.
+    NX_BASE="${NX_BASE:-$(git rev-parse --verify -q main >/dev/null && echo main || echo master)}"
+    export NX_BASE
     pnpm nx affected -t lint typecheck test
     ;;
   lag)

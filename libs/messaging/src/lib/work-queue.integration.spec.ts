@@ -94,6 +94,7 @@ describe('WorkQueue (live RabbitMQ)', () => {
     // exhausted (last) attempt's, which a plain nack could not record.
     expect(lastErrors).toEqual([undefined, 'boom 0', 'boom 1', 'boom 2']);
     expect(dead[0]?.headers['x-last-error']).toBe('boom 3');
+    expect(await wq.dlqDepth(t.queues.notifyEmail)).toBe(1);
     await wq.publish(t.queues.notifyEmail.routingKey, task());
     await waitFor(() => (ok === 1 ? true : undefined));
   });

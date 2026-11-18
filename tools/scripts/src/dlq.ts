@@ -14,7 +14,7 @@ if (sub !== undefined && sub !== 'requeue') {
   console.error(`usage: ./x dlq [requeue <${Object.keys(byKey).join('|')}>]`);
   process.exit(2);
 }
-if (sub === 'requeue' && !(arg !== undefined && arg in byKey)) {
+if (sub === 'requeue' && !(arg !== undefined && Object.hasOwn(byKey, arg))) {
   console.error(`usage: ./x dlq requeue <${Object.keys(byKey).join('|')}>`);
   process.exit(2);
 }
@@ -26,8 +26,9 @@ try {
     console.log(`requeued ${await wq.requeueDlq(byKey[arg as Key])}`);
   } else {
     for (const [key, q] of Object.entries(byKey)) {
+      const depth = await wq.dlqDepth(q);
       const msgs = await wq.peekDlq(q, 20);
-      console.log(`${key}: ${msgs.length} dead letter(s)`);
+      console.log(`${key}: ${depth} dead letter(s) (showing up to 20)`);
       for (const m of msgs) {
         // x-last-error: the final handler failure (WorkQueue dead-letters itself, so these
         // carry no x-death); x-death reason: only letters the broker dead-lettered (nack fallback).

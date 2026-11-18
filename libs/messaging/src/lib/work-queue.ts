@@ -246,6 +246,16 @@ export class WorkQueue {
     ch.ack(msg);
   }
 
+  /** Current number of messages in the queue's DLQ. */
+  async dlqDepth(queue: QueueSpec): Promise<number> {
+    const ch = await this.tempChannel();
+    try {
+      return (await ch.checkQueue(queue.dlq)).messageCount;
+    } finally {
+      await ch.close();
+    }
+  }
+
   /** Reads up to `max` dead letters without removing them. */
   async peekDlq(queue: QueueSpec, max: number): Promise<DeadLetter[]> {
     const ch = await this.tempChannel();

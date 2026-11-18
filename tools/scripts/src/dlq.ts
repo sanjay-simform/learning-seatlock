@@ -29,8 +29,12 @@ try {
       const msgs = await wq.peekDlq(q, 20);
       console.log(`${key}: ${msgs.length} dead letter(s)`);
       for (const m of msgs) {
-        const death = (m.headers['x-death'] as { reason?: string }[] | undefined)?.[0]?.reason ?? '?';
-        console.log(`  ${m.messageId ?? '-'} retries=${String(m.headers['x-retry-count'] ?? 0)} reason=${death}`);
+        // x-last-error: the final handler failure (WorkQueue dead-letters itself, so these
+        // carry no x-death); x-death reason: only letters the broker dead-lettered (nack fallback).
+        const death = (m.headers['x-death'] as { reason?: string }[] | undefined)?.[0]?.reason;
+        const lastError = m.headers['x-last-error'];
+        const why = typeof lastError === 'string' ? `lastError=${JSON.stringify(lastError)}` : `reason=${death ?? '?'}`;
+        console.log(`  ${m.messageId ?? '-'} retries=${String(m.headers['x-retry-count'] ?? 0)} ${why}`);
       }
     }
   }

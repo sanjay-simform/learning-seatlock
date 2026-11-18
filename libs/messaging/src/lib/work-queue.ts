@@ -2,15 +2,23 @@
 // RabbitMQ work queues. See .claude/rules/messaging.md#rabbitmq-topology.
 //
 // Retry: a failing message is republished to the delayed exchange with an escalating
-// x-delay and x-retry-count+1, then acked; once retries are exhausted it is nack'd
-// (requeue=false) so the queue's dead-letter-exchange routes it to the DLQ.
+// x-delay, x-retry-count+1 and x-last-error (the failure's message), then acked. Once
+// retries are exhausted it is published straight to the DLX (routing key of its DLQ) with
+// the final failure in x-last-error, then acked -- a nack cannot add headers, so the
+// broker's own dead-lettering would lose the last reason. Consequence: these dead letters
+// carry no x-death (only nack's fallback path, below, produces one).
+//
+// Handlers run inside runWithCorrelation(envelope.correlationId, envelope.eventId), so
+// their log lines (and this file's failure lines) carry the ids -- architecture.md inv. 7.
 
 import { connect, type Channel, type ChannelModel, type ConfirmChannel, type ConsumeMessage, type Message } from 'amqplib';
 import type { Envelope } from '@seatlock/contracts';
+import { createLogger, runWithCorrelation } from '@seatlock/logging';
 import { unpackEnvelope, type PackedEnvelope } from './envelope.js';
 
 export const RETRY_DELAYS_MS = [1_000, 5_000, 30_000] as const;
 const DEFAULT_PREFETCH = 10;
+const MAX_ERROR_HEADER_CHARS = 500;
 
 export interface QueueSpec {
   readonly name: string;
@@ -142,15 +150,19 @@ export class WorkQueue {
 
   /** Publishes and resolves once the broker confirms (rejects if it nacks). */
   publishRaw(routingKey: string, body: Buffer, opts: PublishOptions = {}): Promise<void> {
+    const delayed = opts.delayMs !== undefined && opts.delayMs > 0;
+    return this.publishTo(delayed ? this.names.delayed : this.names.work, routingKey, body, opts);
+  }
+
+  private publishTo(exchange: string, routingKey: string, body: Buffer, opts: PublishOptions): Promise<void> {
     const ch = this.requirePub();
     const headers: Record<string, unknown> = { ...opts.headers };
     if (opts.retryCount !== undefined) headers['x-retry-count'] = opts.retryCount;
-    const delayed = opts.delayMs !== undefined && opts.delayMs > 0;
-    if (delayed) headers['x-delay'] = opts.delayMs;
+    if (opts.delayMs !== undefined && opts.delayMs > 0) headers['x-delay'] = opts.delayMs;
     else delete headers['x-delay'];
     return new Promise<void>((resolve, reject) => {
       ch.publish(
-        delayed ? this.names.delayed : this.names.work,
+        exchange,
         routingKey,
         body,
         { persistent: true, headers, ...(opts.messageId ? { messageId: opts.messageId } : {}) },
@@ -181,13 +193,24 @@ export class WorkQueue {
   }
 
   private async handle(ch: Channel, queue: QueueSpec, msg: ConsumeMessage, handler: Handler): Promise<void> {
+    let envelope: Envelope;
     try {
-      await handler(unpackEnvelope(msg.content), msg);
+      envelope = unpackEnvelope(msg.content);
     } catch (err) {
+      // Undecodable: no envelope, so no correlation ids -- same retry -> DLQ path.
       await this.retryOrDeadLetter(ch, queue, msg, err);
       return;
     }
-    ch.ack(msg); // outside the try: a failed ack must not be mistaken for a handler failure
+    const ctx = { correlationId: envelope.correlationId, causationId: envelope.eventId };
+    await runWithCorrelation(ctx, async () => {
+      try {
+        await handler(envelope, msg);
+      } catch (err) {
+        await this.retryOrDeadLetter(ch, queue, msg, err);
+        return;
+      }
+      ch.ack(msg); // outside the try: a failed ack must not be mistaken for a handler failure
+    });
   }
 
   private async retryOrDeadLetter(ch: Channel, queue: QueueSpec, msg: ConsumeMessage, cause: unknown): Promise<void> {
@@ -195,16 +218,25 @@ export class WorkQueue {
     const messageId = messageIdOf(msg);
     const delay = this.retryDelaysMs[retryCount];
     logError(`handler failed on ${queue.name} (messageId=${messageId}, retryCount=${retryCount})`, cause);
+    const headers = { ...headersOf(msg), 'x-last-error': errorText(cause) };
+    const id = messageId ? { messageId } : {};
     if (delay === undefined) {
-      ch.nack(msg, false, false); // exhausted -> DLX -> DLQ
+      try {
+        await this.publishTo(this.names.dlx, dlqKey(queue), msg.content, { headers, ...id });
+      } catch (err) {
+        logError(`could not dead-letter on ${queue.name}; nacking to the DLX without x-last-error`, err);
+        ch.nack(msg, false, false); // the queue's own DLX still lands it in the DLQ
+        return;
+      }
+      ch.ack(msg);
       return;
     }
     try {
       await this.publishRaw(queue.routingKey, msg.content, {
         delayMs: delay,
         retryCount: retryCount + 1,
-        headers: headersOf(msg),
-        ...(messageId ? { messageId } : {}),
+        headers,
+        ...id,
       });
     } catch (err) {
       logError(`could not schedule retry on ${queue.name}; requeueing`, err);
@@ -298,12 +330,22 @@ export class WorkQueue {
   }
 }
 
+// Lazy: @seatlock/messaging is imported by every app and script, and createLogger opens
+// logs/work-queue.jsonl -- only processes that actually hit a failure should create it.
+let logger: ReturnType<typeof createLogger> | undefined;
+
 function logError(msg: string, err: unknown): void {
-  console.error(`[WorkQueue] ${msg}`, err);
+  logger ??= createLogger({ service: 'work-queue' });
+  logger.error({ err }, msg);
+}
+
+function errorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).slice(0, MAX_ERROR_HEADER_CHARS);
 }
 
 // Same policy as EventConsumer: a consumer that silently stopped would wedge the queue, so
-// crash loudly and let the supervisor restart the service.
+// crash loudly and let the supervisor restart the service. console.error, not pino: its
+// async file stream could lose the line to the process.exit right after.
 function fatal(msg: string): void {
   console.error(`[WorkQueue] fatal: ${msg}`);
   process.exit(1);

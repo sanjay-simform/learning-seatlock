@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { NotifyEmailSchema } from '@seatlock/contracts';
+import { getCorrelationContext, type CorrelationContext } from '@seatlock/logging';
 import { packEnvelope } from './envelope.js';
 import { WorkQueue, topology } from './work-queue.js';
 
@@ -70,11 +71,13 @@ describe('WorkQueue (live RabbitMQ)', () => {
     const { wq, t } = await open();
     const counts: number[] = [];
     let ok = 0;
+    const lastErrors: unknown[] = [];
     await wq.consume(t.queues.notifyEmail, async (_env, raw) => {
       const rc = Number(raw.properties.headers?.['x-retry-count'] ?? 0);
       if (raw.properties.messageId === 'poison') {
         counts.push(rc);
-        throw new Error('boom');
+        lastErrors.push(raw.properties.headers?.['x-last-error']);
+        throw new Error(`boom ${rc}`);
       }
       ok++;
     });
@@ -87,9 +90,28 @@ describe('WorkQueue (live RabbitMQ)', () => {
     });
     expect(dead[0]?.messageId).toBe('poison');
     expect(dead[0]?.headers['x-retry-count']).toBe(3);
-    expect(dead[0]?.headers['x-death']).toBeDefined();
+    // Each retry carries the previous attempt's failure; the dead letter carries the
+    // exhausted (last) attempt's, which a plain nack could not record.
+    expect(lastErrors).toEqual([undefined, 'boom 0', 'boom 1', 'boom 2']);
+    expect(dead[0]?.headers['x-last-error']).toBe('boom 3');
     await wq.publish(t.queues.notifyEmail.routingKey, task());
     await waitFor(() => (ok === 1 ? true : undefined));
+  });
+
+  it('runs the handler inside the envelope correlation context', async () => {
+    const { wq, t } = await open();
+    const seen: (CorrelationContext | undefined)[] = [];
+    await wq.consume(t.queues.notifyEmail, async () => {
+      seen.push(getCorrelationContext());
+    });
+    const packed = packEnvelope(
+      NotifyEmailSchema,
+      create(NotifyEmailSchema, { kind: 'HOLD_PLACED', performanceId: 'p', holdId: 'h' }),
+      { correlationId: 'corr-1', causationId: 'cause-1' },
+    );
+    await wq.publish(t.queues.notifyEmail.routingKey, packed);
+    await waitFor(() => (seen.length === 1 ? true : undefined));
+    expect(seen[0]).toEqual({ correlationId: 'corr-1', causationId: packed.eventId });
   });
 
   it('garbage bytes end up in the DLQ without wedging the consumer', async () => {
@@ -104,6 +126,7 @@ describe('WorkQueue (live RabbitMQ)', () => {
       return m.length === 1 ? m : undefined;
     });
     expect(dead).toHaveLength(1);
+    expect(dead[0]?.headers['x-last-error']).toEqual(expect.any(String));
     expect(ok).toBe(0);
     await wq.publish(t.queues.notifyEmail.routingKey, task());
     await waitFor(() => (ok === 1 ? true : undefined));

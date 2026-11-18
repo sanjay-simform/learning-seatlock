@@ -1,0 +1,84 @@
+# Phase 4 — Work queues: hold expiry + notifications
+
+Status: approved design (2026-11-18). Next: written plan → user approval → build.
+Scope chosen by user: **A** (full vertical slice), `log` notification driver only.
+
+## Intent
+
+Teach RabbitMQ work-queue patterns (topology, DLX, delayed exchange, retry backoff) via two
+real features: hold expiry and notifications. Success = a held seat frees itself after its TTL
+through RabbitMQ → Kafka → single-writer, survives a `workflow` restart, and failed notification
+tasks retry with backoff then land in a DLQ.
+
+## Non-goals
+
+SMTP/FCM drivers (driver interface added when a second driver exists), `ConfirmReservation`
+(Phase 5), Postgres notification log, observability stack.
+
+## 1. Domain and contracts
+
+- `HoldSeats` + optional `ttl_seconds`; `SeatsHeld` + optional `expires_at` (append-only proto
+  fields). `HoldSeats` carries `now`; `decide` computes `expires_at = now + ttl` — aggregate stays
+  pure (no clock).
+- New command `ExpireHold { performanceId, holdId, now }`; new events `HoldExpired { seatIds,
+  holdId }` and `HoldExpireRejected { holdId, reason }`.
+- `decide(ExpireHold)` frees seats iff the hold exists, matches `holdId`, and `now >= expiresAt`.
+  Otherwise `HoldExpireRejected` with reason `HOLD_NOT_FOUND` | `NOT_YET_EXPIRED`. Makes late or
+  duplicate delayed messages harmless no-ops; `workflow` needs no knowledge of hold status.
+- `apply` handles `HoldExpired` (total, never throws). Snapshots persist per-seat `expires_at`
+  (slot already exists). `ExpireHold` goes through the idempotency cache like other commands.
+- Projector handles `HoldExpired` as a seat release (Postgres + Redis, idempotent upsert), so the
+  realtime gateway pushes the seat back to available.
+
+## 2. RabbitMQ topology (`libs/messaging`)
+
+- amqplib bootstrap declares once at boot: `seatlock.work` (topic), `seatlock.delayed`
+  (`x-delayed-message`, underlying topic), `seatlock.dlx` (topic); queues `q.hold.expire`,
+  `q.notify.email`, DLQs `q.dlq.<name>`; DLX bindings per `messaging.md`.
+- Retry: failed message republished to `seatlock.delayed` with escalating delay (1s, 5s, 30s) and
+  `x-retry-count` header; after max attempts → DLX → DLQ with failure reason header.
+- Prefetch default 10, per-queue override, never global.
+- `WorkQueueConsumer` primitive (ack / retry / DLQ). Justified: two consumers share it.
+- Broker clients stay inside `libs/messaging`; no amqplib import elsewhere. Correlation,
+  causation and event ids propagate in AMQP headers (invariant 7).
+- `./x dlq`: list and requeue DLQ messages.
+
+## 3. `workflow` service (new, `apps/workflow`)
+
+- Consumes `events.v1` via `EventConsumer`, group `seatlock.workflow.holds`.
+- `SeatsHeld` → publish to `seatlock.delayed` with `x-delay = expires_at - now`.
+- `q.hold.expire` consumer → produce `ExpireHold` to `commands.v1` (keyed by `performanceId`,
+  `now` taken at fire time).
+- `SeatsHeld` / `HoldExpired` → enqueue `notify.email`; consumer runs the `log` driver (writes
+  one NDJSON line; no credentials; `NOTIFICATION_DRIVER=log` default).
+- Stateless: timers live in RabbitMQ; restart loses none. Health on port 3003. Never reads seat
+  state, never writes events (boundary table).
+- Nx tags `type:app`; own `CLAUDE.md` (<30 lines).
+
+## 4. Infra
+
+`rabbitmq:4-management-alpine` lacks the delayed-message plugin. Add a small Dockerfile on the
+pinned base image that installs a pinned plugin `.ez`; Compose builds it for the `queues`
+profile. Update `.claude/rules/infra.md` pins and `.env.example` (`RABBITMQ_URL`,
+`NOTIFICATION_DRIVER`). Rejected: TTL+DLX chaining (head-of-line blocking, weaker lesson).
+
+## 5. Verification
+
+- Aggregate specs (`libs/domain`): every `ExpireHold` path — expired, not yet expired, wrong
+  `holdId`, no hold, duplicate after expiry; `apply(HoldExpired)`; snapshot round-trip with
+  `expires_at`.
+- Integration (`apps/workflow/test`, live Compose infra, `TEST_RUN_ID`-prefixed names, polling
+  not sleeping): hold with 2s TTL → polls until seat released and projection updated; kill
+  `workflow` mid-wait → expiry still fires.
+- Retry/DLQ integration: consumer fails N times → message in DLQ with correct headers and
+  retry count.
+- `buf breaking` and `./x check` before every commit. No verification claim without running it.
+- Update `CLAUDE.md` STATE, `roadmap.md`, `messaging.md`, `infra.md` at phase boundary.
+
+## Risks / open items
+
+- Delay-plugin download at image build time (pin version + checksum).
+- Clock: `now` on `ExpireHold` comes from `workflow`; skew vs the writer's `expires_at` yields
+  `NOT_YET_EXPIRED` rejections. Mitigation: `workflow` sets delay slightly past `expires_at`
+  (small fixed margin); a rejected expiry is logged, not retried, since the hold stays held until
+  a later trigger — decide in the plan whether to re-arm once.

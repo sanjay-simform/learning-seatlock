@@ -18,6 +18,7 @@ repo
   check                  lint + typecheck + unit tests on affected projects
   lag [group]            per-partition + total consumer-group lag on seatlock.events.v1
                           (default group: seatlock.projector.seatmap)
+  dlq [requeue <queue>]  list RabbitMQ dead letters (hold.expire|notify.email) / move them back to the work queue
   help                   this
 
 Phase 1 adds: up, down, trace, logs, topics, replay.
@@ -69,6 +70,9 @@ case "$cmd" in
     ;;
   lag)
     pnpm exec tsx tools/scripts/src/lag.ts "$@"
+    ;;
+  dlq)
+    pnpm exec tsx tools/scripts/src/dlq.ts "$@"
     ;;
   help|-h|--help) usage ;;
   *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;

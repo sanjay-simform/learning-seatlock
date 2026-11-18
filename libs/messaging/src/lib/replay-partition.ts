@@ -11,6 +11,8 @@ import type { ConsumerGlobalConfig, Message } from '@confluentinc/kafka-javascri
 import { randomUUID } from 'node:crypto';
 import { KafkaConsumer } from './confluent-kafka.js';
 
+const BATCH_SIZE = 500;
+
 export interface ReplayPartitionOptions {
   readonly brokers: string;
   readonly topic: string;
@@ -67,11 +69,41 @@ export function replayPartitionToEnd(options: ReplayPartitionOptions): Promise<v
         }
 
         consumer.assign([{ topic, partition, offset: fromOffset }]);
-        consumer.consume();
+        pump();
       });
     });
 
-    consumer.on('data', (message) => {
+    // Batch consume, one call at a time -- not flowing mode ('data' + consume()).
+    // In flowing mode, disconnecting from a 'data' handler while a producer keeps
+    // appending to the partition, disconnect() did not call back (reproduced by
+    // the "keeps appending" case in replay-partition.integration.spec.ts). Here
+    // disconnect() only ever runs from a batch callback, with no fetch in flight,
+    // and nothing at or past targetOffset is delivered.
+    // Never ask for more than remains below targetOffset: consume(n) waits up to
+    // the consume timeout PER MESSAGE until it has n, so on a partition that is
+    // still being appended to an oversized batch keeps filling with messages
+    // past the target (measured: a constant ~3.3s per call instead of ~1s).
+    // Offsets can have gaps (compaction, transaction markers); then the batch
+    // just ends on the consume timeout and anything past the target is dropped.
+    let nextOffset = fromOffset;
+    const pump = () => {
+      consumer.consume(Math.min(BATCH_SIZE, targetOffset - nextOffset), (err, messages) => {
+        if (err) {
+          consumer.disconnect(() => reject(err));
+          return;
+        }
+        for (const message of messages) {
+          if (message.offset >= targetOffset) break;
+          deliver(message);
+        }
+        const last = messages.at(-1);
+        if (last) nextOffset = last.offset + 1;
+        if (nextOffset >= targetOffset) finish();
+        else pump(); // empty batch = consume timeout with nothing fetched yet; poll again
+      });
+    };
+
+    const deliver = (message: Message) => {
       try {
         onMessage(message);
       } catch (err) {
@@ -79,10 +111,7 @@ export function replayPartitionToEnd(options: ReplayPartitionOptions): Promise<v
         // Log and continue; single bad messages must never block replay of everything after.
         console.error('Error processing message at offset', message.offset, ':', err);
       }
-      if (targetOffset >= 0 && message.offset + 1 >= targetOffset) {
-        finish();
-      }
-    });
+    };
 
     consumer.on('event.error', (err) => reject(err));
 

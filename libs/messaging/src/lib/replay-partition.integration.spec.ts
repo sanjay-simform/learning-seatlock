@@ -17,6 +17,7 @@ const brokers = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
 const runId = process.env['TEST_RUN_ID'] ?? `local-${randomUUID().slice(0, 8)}`;
 const emptyTopic = `seatlock.test.replay.${runId}.empty`;
 const topic = `seatlock.test.replay.${runId}.truncated`;
+const liveTopic = `seatlock.test.replay.${runId}.live`;
 const TOTAL = 5;
 const TRUNCATE_TO = 3;
 const DEADLINE_MS = 10_000;
@@ -67,12 +68,14 @@ describe('replayPartitionToEnd against live Kafka', () => {
   beforeAll(async () => {
     await createTopic(brokers, emptyTopic, 1);
     await createTopic(brokers, topic, 1);
+    await createTopic(brokers, liveTopic, 1);
     await produce(TOTAL);
   }, 30_000);
 
   afterAll(async () => {
     await deleteTopic(brokers, emptyTopic);
     await deleteTopic(brokers, topic);
+    await deleteTopic(brokers, liveTopic);
   }, 30_000);
 
   it('resolves with nothing for a brand-new empty partition from 0 (low == high == 0)', async () => {
@@ -102,4 +105,30 @@ describe('replayPartitionToEnd against live Kafka', () => {
       expect(await replayOffsets(topic, TRUNCATE_TO)).toEqual([3, 4]);
     }, 20_000);
   });
+
+  // Seat-writer restores while api-gateway keeps appending; replay must still
+  // stop at the watermark it captured and settle. Repeated because the hang it
+  // guards against was intermittent (disconnect() never called back).
+  it('settles every time while a producer keeps appending to the partition', async () => {
+    const producer = new KafkaProducer({ 'bootstrap.servers': brokers });
+    await producer.connect();
+    const msg = create(SeedPerformanceSchema, { performanceId: 'live', seats: [], requestedAtMs: 0n });
+    const packed = packEnvelope(SeedPerformanceSchema, msg, { correlationId: 'c', causationId: 'c' });
+    let appending = true;
+    const appender = (async () => {
+      while (appending) await producer.send(liveTopic, 'live', packed, 0);
+    })();
+    try {
+      await producer.send(liveTopic, 'live', packed, 0);
+      for (let i = 0; i < 40; i++) {
+        const offsets = await replayOffsets(liveTopic, 0);
+        expect(offsets.length, `call ${i}`).toBeGreaterThan(0);
+        expect(offsets, `call ${i}: contiguous from 0`).toEqual(offsets.map((_, n) => n));
+      }
+    } finally {
+      appending = false;
+      await appender;
+      await producer.disconnect();
+    }
+  }, 120_000);
 });

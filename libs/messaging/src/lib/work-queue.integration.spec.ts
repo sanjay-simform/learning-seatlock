@@ -99,6 +99,27 @@ describe('WorkQueue (live RabbitMQ)', () => {
     await waitFor(() => (ok === 1 ? true : undefined));
   });
 
+  it('calls onDeadLetter once, after the final failure, with the envelope and x-last-error', async () => {
+    const { wq, t } = await open();
+    const hooked: { eventId: string; lastError: string }[] = [];
+    await wq.consume(
+      t.queues.notifyEmail,
+      async () => {
+        throw new Error('always');
+      },
+      {
+        onDeadLetter: async (env, lastError) => {
+          hooked.push({ eventId: env.eventId, lastError });
+        },
+      },
+    );
+    const packed = task();
+    await wq.publish(t.queues.notifyEmail.routingKey, packed);
+    await waitFor(() => (hooked.length > 0 ? true : undefined));
+    expect(hooked).toEqual([{ eventId: packed.eventId, lastError: 'always' }]);
+    expect(await wq.dlqDepth(t.queues.notifyEmail)).toBe(1);
+  });
+
   it('runs the handler inside the envelope correlation context', async () => {
     const { wq, t } = await open();
     const seen: (CorrelationContext | undefined)[] = [];

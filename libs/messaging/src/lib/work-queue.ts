@@ -67,6 +67,8 @@ export interface DeadLetter {
 }
 
 type Handler = (envelope: Envelope, raw: ConsumeMessage) => Promise<void>;
+/** Called once a decodable message has been published to the DLX (not on the nack fallback or for undecodable bytes). */
+type DeadLetterHook = (envelope: Envelope, lastError: string) => Promise<void>;
 
 function messageIdOf(msg: Message): string | undefined {
   const id: unknown = msg.properties.messageId;
@@ -178,7 +180,7 @@ export class WorkQueue {
     });
   }
 
-  async consume(queue: QueueSpec, handler: Handler, opts: { prefetch?: number } = {}): Promise<void> {
+  async consume(queue: QueueSpec, handler: Handler, opts: { prefetch?: number; onDeadLetter?: DeadLetterHook } = {}): Promise<void> {
     const ch = await this.requireConn().createChannel();
     this.consumerChannels.push(ch);
     ch.on('error', (err: Error) => logError(`consumer channel error on ${queue.name}`, err));
@@ -188,7 +190,7 @@ export class WorkQueue {
     await ch.prefetch(opts.prefetch ?? DEFAULT_PREFETCH);
     await ch.consume(queue.name, (msg) => {
       if (!msg) return; // consumer cancelled by the broker (queue deleted); 'close' policy covers loss
-      this.handle(ch, queue, msg, handler).catch((err: unknown) =>
+      this.handle(ch, queue, msg, handler, opts.onDeadLetter).catch((err: unknown) =>
         // ack/nack only throw once the channel is closed; the broker redelivers the
         // unacked message, so log rather than crash.
         logError(`ack/nack failed on ${queue.name}`, err),
@@ -196,7 +198,7 @@ export class WorkQueue {
     });
   }
 
-  private async handle(ch: Channel, queue: QueueSpec, msg: ConsumeMessage, handler: Handler): Promise<void> {
+  private async handle(ch: Channel, queue: QueueSpec, msg: ConsumeMessage, handler: Handler, onDeadLetter?: DeadLetterHook): Promise<void> {
     let envelope: Envelope;
     try {
       envelope = unpackEnvelope(msg.content);
@@ -210,14 +212,18 @@ export class WorkQueue {
       try {
         await handler(envelope, msg);
       } catch (err) {
-        await this.retryOrDeadLetter(ch, queue, msg, err);
+        await this.retryOrDeadLetter(ch, queue, msg, err, envelope, onDeadLetter);
         return;
       }
       ch.ack(msg); // outside the try: a failed ack must not be mistaken for a handler failure
     });
   }
 
-  private async retryOrDeadLetter(ch: Channel, queue: QueueSpec, msg: ConsumeMessage, cause: unknown): Promise<void> {
+  private async retryOrDeadLetter(ch: Channel, queue: QueueSpec, msg: ConsumeMessage,
+    cause: unknown,
+    envelope?: Envelope,
+    onDeadLetter?: DeadLetterHook,
+  ): Promise<void> {
     const retryCount = retryCountOf(msg);
     const messageId = messageIdOf(msg);
     const delay = this.retryDelaysMs[retryCount];
@@ -231,6 +237,12 @@ export class WorkQueue {
         logError(`could not dead-letter on ${queue.name}; nacking to the DLX without x-last-error`, err);
         ch.nack(msg, false, false); // the queue's own DLX still lands it in the DLQ
         return;
+      }
+      if (envelope && onDeadLetter) {
+        // Already in the DLQ; a failing hook must not lose or duplicate it, so log and ack.
+        await onDeadLetter(envelope, errorText(cause)).catch((err: unknown) =>
+          logError(`onDeadLetter failed on ${queue.name} (messageId=${messageId})`, err),
+        );
       }
       ch.ack(msg);
       return;

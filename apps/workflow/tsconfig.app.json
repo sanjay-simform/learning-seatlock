@@ -21,6 +21,9 @@
       "path": "../../libs/seat-map-codec/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/checkout-codec/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/messaging/tsconfig.lib.json"
     },
     {

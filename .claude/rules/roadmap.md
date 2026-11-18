@@ -93,6 +93,15 @@ Findings only surfaced by actually running this (none caught by typecheck):
 4. `replayPartitionToEnd` hung when asked to replay below the log-start offset; now rejects loudly.
 5. `./x dlq` verified against the real broker: dead letter listed (`retries=3 reason=rejected`),
    `requeue notify.email` -> `requeued 1`, then empty.
+6. `kill-the-writer.spec.ts` had a pre-existing test-design bug (not a Phase 4 regression): it
+   SIGKILLed only the `pnpm` wrapper, so the writer survived, and it passed only when another writer
+   was already warm. Fixed in the spec (process-group kill, port-free assert, poll READY + drain).
+7. Full-stack smoke PASSED: hold -> Redis `HELD` in ~140ms -> workflow sent `HOLD_EXPIRED` at
+   T0+6.07s -> Redis and Postgres `AVAILABLE` -> re-hold accepted; DLQ 0; workflow group lag 0.
+   NOT checked: browser-tab grey-out, realtime-gateway fan-out.
+8. Final fix wave: `x-last-error` on retries and dead letters, WorkQueue handlers in correlation
+   context, `./x dlq` shows real depth (re-verified on the real broker: depth 1 +
+   `lastError="..."`, `requeue notify.email` -> `requeued 1`), workflow warns on `NOT_YET_EXPIRED`.
 
 OPEN, parked (not fixed):
 - `replayPartitionToEnd` can hang if `consumer.disconnect()` never calls back under concurrent
@@ -102,6 +111,24 @@ OPEN, parked (not fixed):
 - `ensureTopics` cannot alter existing topics (client has no `alterConfigs`).
 - `EventConsumer.stop()` does not drain in-flight handlers.
 - The Phase 2 k6 oversell proof is still not run.
+- **(A) Hold stuck forever** if `ExpireHold` is rejected `NOT_YET_EXPIRED` (workflow clock behind
+  api-gateway by more than the 1s margin) or its produce exhausts retries into the DLQ. The DLQ half
+  is recoverable via `./x dlq requeue hold.expire`; the rejection half is not (only visible as a
+  workflow `warn` log). Cheap fix exists — in the expire handler, if `Date.now() <
+  timer.expiresAtMs`, republish the timer delayed by the remainder + margin instead of sending
+  `ExpireHold` — but it changes the user-approved no-re-arm design. Awaiting the user's decision.
+- **(B) `holdId` doubles as the idempotency key** (Phase 2 design): a retry of the same `holdId`
+  after expiry is silently dropped by the idempotency cache, or accepted after a restore from an
+  older snapshot (cache not rebuilt from replayed `SeatsHeld`) — inconsistent. The web client mints
+  `web-${Date.now()}` ids, so two users in the same millisecond collide. Needs a design decision
+  (separate client idempotency key vs server-minted `holdId`); natural time: Phase 5.
+- **(C)** `${performanceId}::` prefix scan in `decide(ExpireHold)` can match another performance's
+  seats when ids contain `::` (unvalidated route param; pre-existing `seatKey` ambiguity) —
+  validate `performanceId`.
+- **(D)** Crash-redelivery can recreate an expired hold (duplicate `SeatsHeld`/`HoldExpired` events
+  and notifications). Related pre-existing path: restore doesn't rebuild idempotency keys from
+  replayed `SeatsHeld`, so a second buyer can be told `SEAT_NOT_AVAILABLE` while actually holding
+  the seat.
 
 ## Results log
 

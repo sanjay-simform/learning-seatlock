@@ -70,4 +70,8 @@ three more, not caught by typecheck:
 - A SIGKILLed consumer's group answers `deleteGroups` with "group is not empty" until its
   `session.timeout.ms` elapses (librdkafka default 45s) — set a short explicit session timeout and
   retry the delete instead of assuming a kill makes a group immediately deletable.
-- `./x check` = lint + typecheck + unit. Run before every commit.
+- `./x check` = lint + typecheck + test on affected projects. Run before every commit. "test"
+  includes the live integration specs (messaging WorkQueue/ensure-topics/replay, projector,
+  workflow, seat-writer), so it needs Compose `infra` + `queues` up and ports 3002-3004 free.
+  The projector/workflow/seat-writer `test` targets set Nx `"parallelism": false` (their package.json):
+  they spawn services on fixed ports, so Nx runs each alone, never alongside another task.

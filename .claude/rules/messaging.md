@@ -101,6 +101,7 @@ route and log without deserializing the payload.
 
 Declared idempotently by `WorkQueue.connect(queues)` (amqplib, `libs/messaging`; Nest's RMQ
 transport cannot declare exchanges/DLX). Implemented queues: `hold.expire`, `notify.email`.
+Planned (later phases, not built): `notify.push`, `ticket.issue`, `webhook.deliver`.
 
 ```
 seatlock.work    (topic)                  key <k> -> q.<k>
@@ -110,15 +111,21 @@ q.<k> : durable, x-dead-letter-exchange=seatlock.dlx, x-dead-letter-routing-key=
 ```
 
 - Retry: a failing handler republishes the message to `seatlock.delayed` with `x-delay` from
-  `RETRY_DELAYS_MS = [1000, 5000, 30000]` and header `x-retry-count` + 1, then acks the original.
-  Once the delays are exhausted it is `nack(requeue=false)` -> DLX -> `q.dlq.<k>`
-  (broker adds `x-death`; reason `rejected`).
+  `RETRY_DELAYS_MS = [1000, 5000, 30000]`, header `x-retry-count` + 1 and `x-last-error` (that
+  failure's message, <= 500 chars), then acks the original. Once the delays are exhausted
+  `WorkQueue` publishes it to `seatlock.dlx` (key `dlq.<k>`) itself with the final failure in
+  `x-last-error`, then acks — a nack cannot add headers. These dead letters have no `x-death`;
+  only the fallback (that DLX publish failing -> `nack(requeue=false)`) produces one.
+- Handlers run inside `runWithCorrelation(envelope.correlationId, envelope.eventId)`, so their
+  log lines carry the ids. Handler/channel failures are logged via pino (`logs/work-queue.jsonl`);
+  only the fatal line goes to stderr.
 - `messageId` is preserved across retries and requeue.
 - `WORK_QUEUE_PREFIX` is test-only: prefixes every exchange/queue so integration runs are isolated
   and `destroyTopologyAndClose()` is a prefix-scoped drop. Production names are unprefixed.
-- Inspect/requeue dead letters with `./x dlq` (first 20 per queue: messageId, retries, first
-  `x-death` reason) and `./x dlq requeue <hold.expire|notify.email>` (resets retry count,
-  republishes to `seatlock.work`, prints the count).
+- Inspect/requeue dead letters with `./x dlq` (real DLQ depth, then the first 20 per queue:
+  messageId, retries, `x-last-error` — or the `x-death` reason when absent) and
+  `./x dlq requeue <hold.expire|notify.email>` (resets retry count, republishes to
+  `seatlock.work`, prints the count).
 - A closed publish/consumer channel or connection is fatal (`process.exit(1)`), not retried.
 
 `prefetch` is the backpressure knob. Default 10. Tune per queue, never globally.

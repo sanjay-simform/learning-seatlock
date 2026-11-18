@@ -55,9 +55,11 @@ only the newest per key.
 - `HoldSeats.ttlSeconds` (optional) -> `SeatsHeld.expiresAtMs` = command `now` + ttl (aggregate stays
   pure; api-gateway sets `ttlSeconds` from `HOLD_TTL_SECONDS`, default 300). Snapshots persist
   per-seat `expiresAtMs`.
-- `ExpireHold { performanceId, holdId, now }` is issued by `workflow` when its RabbitMQ timer fires.
-  `decide` -> `HoldExpired { seatIds, holdId }` iff the hold exists and `now >= expiresAtMs`; else
-  `HoldExpireRejected { holdId, reason }`, reason `HOLD_NOT_FOUND` | `NOT_YET_EXPIRED`.
+- `ExpireHold { performanceId, holdId, nowMs }` is issued by `workflow` when its RabbitMQ timer fires.
+  `decide` takes the performance's seats that are `HELD` under that `holdId`: none ->
+  `HoldExpireRejected` `HOLD_NOT_FOUND`; all of them have `expiresAtMs <= nowMs` ->
+  `HoldExpired { seatIds, holdId }`; otherwise -> `HoldExpireRejected` `NOT_YET_EXPIRED`
+  (so a hold without a TTL never expires). `workflow` logs `NOT_YET_EXPIRED` as a warning.
   Duplicate/late timers are therefore harmless; `workflow` never inspects seat state.
 - `ExpireHold` is not in the writer's idempotency cache (that key extraction is `HoldSeats`-only);
   `decide` itself is idempotent.

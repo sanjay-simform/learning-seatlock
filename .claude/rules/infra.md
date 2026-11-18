@@ -48,11 +48,12 @@ port (e.g. `kafka:9092`).
 `.env` is gitignored. Secrets never enter the repo.
 
 Key vars: `KAFKA_BROKERS`, `POSTGRES_URL`, `REDIS_URL`, `RABBITMQ_URL`, `JWT_PRIVATE_KEY`,
-`NOTIFICATION_DRIVER` (`log`|`smtp`|`fcm`, default `log`), `HOLD_TTL_SECONDS` (default 300),
+`NOTIFICATION_DRIVER` (default `log`), `HOLD_TTL_SECONDS` (default 300, max 86400),
 `SEAT_PROFILE`, `LOG_DIR`.
 
-SMTP and FCM credentials are user-supplied and only read when the driver is selected. Tests and
-normal dev run on `log` and need no credentials.
+`NOTIFICATION_DRIVER`: only `log` is implemented — `workflow` aborts startup on anything else.
+`smtp`/`fcm` are future; their credentials will be user-supplied and only read when selected.
+Tests and normal dev run on `log` and need no credentials.
 
 ## Logs
 

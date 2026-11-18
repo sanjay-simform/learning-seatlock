@@ -36,7 +36,8 @@ SMTP/FCM drivers (driver interface added when a second driver exists), `ConfirmR
   (`x-delayed-message`, underlying topic), `seatlock.dlx` (topic); queues `q.hold.expire`,
   `q.notify.email`, DLQs `q.dlq.<name>`; DLX bindings per `messaging.md`.
 - Retry: failed message republished to `seatlock.delayed` with escalating delay (1s, 5s, 30s) and
-  `x-retry-count` header; after max attempts → DLX → DLQ with failure reason header.
+  `x-retry-count` header; after max attempts → DLX → DLQ with failure reason header (as built:
+  `x-last-error`, see Deviations).
 - Prefetch default 10, per-queue override, never global.
 - `WorkQueueConsumer` primitive (ack / retry / DLQ). Justified: two consumers share it.
 - Broker clients stay inside `libs/messaging`; no amqplib import elsewhere. Correlation,
@@ -89,9 +90,14 @@ profile. Update `.claude/rules/infra.md` pins and `.env.example` (`RABBITMQ_URL`
   extraction is `HoldSeats`-only; it is unnecessary because `decide` is already idempotent: a
   duplicate `ExpireHold` yields `HoldExpireRejected(HOLD_NOT_FOUND)`.
 - **Timer margin decided:** delay = `max(0, expiresAtMs - now) + 1000ms`. A `NOT_YET_EXPIRED`
-  rejection is logged and NOT re-armed (resolves the open item above).
+  rejection is NOT re-armed (resolves the open item above); `workflow` logs it as a `warn` line
+  when the `HoldExpireRejected` event comes back on `events.v1` (its only visible trace).
+- **DLQ failure reason = `x-last-error` header** (handler error message, <= 500 chars). Each retry
+  republish carries the previous attempt's error; on exhaustion `WorkQueue` publishes the message
+  to the DLX itself with the final error and acks it, because a nack cannot add headers. Such dead
+  letters carry no `x-death` (only the nack fallback, used if that DLX publish fails, does).
 - **Delayed exchange `x-delayed-type: direct`, not `topic`.** With `topic`, RabbitMQ 4.2.9 + delayed
-  plugin 4.2.0 delivers nothing (`NO_ROUTE`, verified by two people). All bindings are exact
+  plugin 4.2.0 delivers nothing (reproduced `NO_ROUTE` on RabbitMQ 4.2.9 + plugin 4.2.0). All bindings are exact
   routing keys, so `direct` is equivalent.
 - **Image pinned `rabbitmq:4.2.9-management-alpine` + plugin 4.2.0** (sha256-verified); the plugin has
   no 4.3/4.4 release, so the base was pinned to the matching 4.2.x minor.

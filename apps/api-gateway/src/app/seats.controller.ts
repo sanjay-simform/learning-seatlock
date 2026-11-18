@@ -5,6 +5,17 @@ import { CommandProducerService } from './command-producer.service.js';
 import { HoldSeatsDto } from './hold-seats.dto.js';
 import { SeatmapQueryService } from './seatmap-query.service.js';
 
+function readHoldTtlSeconds(): number {
+  const raw = process.env['HOLD_TTL_SECONDS'] ?? '300';
+  const ttl = Number(raw);
+  if (!Number.isInteger(ttl) || ttl <= 0) {
+    throw new Error(`HOLD_TTL_SECONDS must be a positive integer, got "${raw}"`);
+  }
+  return ttl;
+}
+
+const HOLD_TTL_SECONDS = readHoldTtlSeconds();
+
 @ApiTags('performances')
 @Controller('performances')
 export class SeatsController {
@@ -39,6 +50,7 @@ export class SeatsController {
           seatIds: body.seatIds,
           holdId: body.holdId,
           requestedAtMs: Date.now(),
+          ttlSeconds: HOLD_TTL_SECONDS,
         },
         { correlationId, causationId: correlationId },
       );

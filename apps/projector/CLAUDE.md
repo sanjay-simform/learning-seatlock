@@ -17,6 +17,8 @@ Plain in-order upsert, **no rank guard**: saga.v1 is ordered per partition, repl
 redelivery re-applies the same status. A guard table would duplicate the checkout machine's
 lifecycle (FAILED -> PAID -> REFUNDING is legal for a late payment). `updatedAtMs` = envelope
 `occurredAtMs`, so rebuilds are byte-identical. Unknown types skipped; `SagaCodecError` rethrown.
+The hash may transiently reflect a partial saga decision group (only divergent case: `PaymentSucceeded` without its
+`RefundRequested` LATE_PAYMENT) until the saga host re-decides it.
 
 ## Test overrides
 `PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC` (private topics for integration tests).

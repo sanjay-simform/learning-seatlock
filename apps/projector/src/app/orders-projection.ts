@@ -8,6 +8,8 @@
 // A guard table would be a parallel guess at the checkout machine's lifecycle (e.g. FAILED ->
 // PAID -> REFUNDING is legitimate for a late payment); the log order IS the authority.
 // Only an out-of-order feed would break this, and a single partition never produces one.
+// The hash may transiently reflect a PARTIAL saga decision group (only divergent case: PaymentSucceeded
+// without its RefundRequested LATE_PAYMENT) until the saga host re-decides the input.
 
 import type { SagaEvent } from '@seatlock/domain';
 import type { Message, Redis } from '@seatlock/messaging';

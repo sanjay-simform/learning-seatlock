@@ -62,9 +62,9 @@ Costs, accepted deliberately:
 
 | Service | Writes | Reads | Never |
 |---|---|---|---|
-| `api-gateway` | commands topic | read models | seat state, event topic |
+| `api-gateway` | commands topic, `saga-commands.v1` (`StartCheckout`) | read models | seat state, event topic |
 | `seat-writer` | events topic, snapshot topic | commands topic | Postgres, Redis, HTTP |
-| `projector` | Postgres, Redis | events topic | commands, business decisions |
+| `projector` | Postgres, Redis | events topic, `saga.v1` (orders-redis group) | commands, business decisions |
 | `workflow` | commands topic, `saga.v1` + `saga-commands.v1`, RabbitMQ | events topic, `saga.v1` (restore), `saga-commands.v1` | seat state directly |
 | `realtime-gateway` | Redis (adapter only) | events topic | any business logic |
 | `telemetry` (Go) | telemetry topic, Postgres rollups | telemetry topic | domain topics |

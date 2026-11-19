@@ -9,7 +9,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 2 | Write hardening | Snapshots + recovery | compacted topic, restore-on-assignment, replay, idempotency keys, oversell proof under k6, kill-the-writer | **done except k6 oversell proof** (k6 unavailable in this environment) |
 | 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | **done** — lag measurement, independent Postgres/Redis consumer groups, proven rebuild-from-zero. `./x replay <group>` convenience CLI deferred (not blocking) |
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | **done — e2e + full-stack smoke passing** (`./x check` green, 31 tasks) — `WorkQueue` (topology/retry/DLQ), `workflow` service, hold TTL + `ExpireHold`, `./x dlq`; e2e expiry test passing |
-| 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | not started |
+| 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | **done — e2e passing** (`./x check` green, 35 tasks; saga e2e 11 scenarios, 3 consecutive passes ~140s) — pure checkout machine, saga host in `workflow`, mock PSP, `ConfirmReservation`/`CancelPerformance`, orders API + order read model |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | not started |
 | 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | not started |
 | 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | not started |
@@ -129,18 +129,52 @@ OPEN, parked (not fixed):
   `ExpireHold` — but it changes the user-approved no-re-arm design. Awaiting the user's decision.
   Because skew cancels, the guard only helps the clock-step/other-instance/early-fire cases, so its
   value is modest.
-- **(B) `holdId` doubles as the idempotency key** (Phase 2 design): a retry of the same `holdId`
+- **(B) FIXED in Phase 5 (server-minted scoped `holdId`; residual: a retry with the same `Idempotency-Key` after expiry is still dropped by the writer's cache — see `apps/api-gateway/CLAUDE.md`).** Was: `holdId` doubles as the idempotency key** (Phase 2 design): a retry of the same `holdId`
   after expiry is silently dropped by the idempotency cache, or accepted after a restore from an
   older snapshot (cache not rebuilt from replayed `SeatsHeld`) — inconsistent. The web client mints
   `web-${Date.now()}` ids, so two users in the same millisecond collide. Needs a design decision
   (separate client idempotency key vs server-minted `holdId`); natural time: Phase 5.
-- **(C)** `${performanceId}::` prefix scan in `decide(ExpireHold)` can match another performance's
+- **(C) FIXED in Phase 5 (`ParseSafeIdPipe` rejects `::` ids on every route param).** Was: `${performanceId}::` prefix scan in `decide(ExpireHold)` can match another performance's
   seats when ids contain `::` (unvalidated route param; pre-existing `seatKey` ambiguity) —
   validate `performanceId`.
 - **(D)** Crash-redelivery can recreate an expired hold (duplicate `SeatsHeld`/`HoldExpired` events
   and notifications). Related pre-existing path: restore doesn't rebuild idempotency keys from
   replayed `SeatsHeld`, so a second buyer can be told `SEAT_NOT_AVAILABLE` while actually holding
   the seat.
+
+## Phase 5 — closing notes
+
+Spec: `docs/superpowers/specs/2026-11-18-phase5-saga-design.md`; plan: `docs/superpowers/plans/2026-11-18-phase5-saga.md`.
+Built task-by-task with an independent review after each; most findings below came from review or from
+running the real stack, not from typecheck.
+
+Verified: saga e2e (`apps/workflow/test/saga.e2e.spec.ts`, real seat-writer + projector + workflow) 11 scenarios
+(ok, decline, flaky, timeout, lost, slow, dup, workflow SIGKILL mid-order, 20-order mass refund, stuck refund + DLQ requeue,
+final DLQ check) passed on 3 consecutive runs, ~140s each (stuck-refund scenario ~37.7s: retries 1s+5s+30s). `./x check` green, 35 tasks.
+
+Findings (review or running; none by typecheck):
+1. A `RefundResult` was not tied to the refund it answered, so a late result of one refund could conclude another and leak a charge.
+   Fixed: refundId = `${orderId}:refund:${reason}`, results carry `reason`, the saga ignores a non-matching one.
+2. Late payment after "not charged": a `SUCCEEDED` charge arriving after the order concluded FAILED/PAYMENT_FAILED/refund-for-unknown must emit
+   `PaymentSucceeded` + `RefundRequested(LATE_PAYMENT)` — never leak a charge. The mock PSP never caches a `NOT_CHARGED` refund answer, so a later charge + refund still refunds.
+3. A multi-fact decision was not atomic: a crash between facts stranded or mis-completed an order and a restart did not repair it.
+   Kafka transactions were the first choice but fail on the Compose broker (advertised listener `localhost:19092` unreachable from inside the container -> `NOT_ENOUGH_REPLICAS` on every transactional produce; spike in task-7 report). Shipped: decision-group headers, restore folds only complete groups.
+4. `PartitionedCommandConsumer` (made multi-topic) had four single-writer holes caught in review: stale `assign` after a revoke during restore (double owner), queued messages running after revoke, no backpressure on the pump, no partition-count guard. All fixed with unit + live specs (mutation-checked). A first fix stamped batches with a generation and dropped valid in-flight batches (found live, 2 of 3 runs).
+5. The first holdId design used the raw `Idempotency-Key` header as the wire idempotency key: collides across clients and performances. Now the wire key is always the scoped holdId.
+6. Mock PSP counters never incremented, so "exactly once" e2e assertions were vacuous; the scenario-8 per-process ledger could not see a double charge across a restart. Now real request/execution counters, and exactly-once is asserted on saga facts replayed from the run topic.
+7. `REFUND_STUCK` ignored a matching successful refund after DLQ requeue (money refunded, read model still stuck). Fixed in the domain: a matching `SUCCEEDED` refund resolves `REFUND_STUCK` -> `REFUNDED`; `REFUND_STUCK` stays terminal only for the `StartCheckout` gate.
+8. Two spawning specs in one vitest project ran concurrently on fixed ports (`fileParallelism: false` now). `workflow/test/` was not typechecked (`tsconfig.spec.json` now).
+9. Refund dead-letter -> `RefundGaveUp` failed silently if the hook threw; the `onDeadLetter` hook is retried 3x.
+
+OPEN, parked (not fixed):
+- No producer fencing on `saga.v1` (Kafka transactions blocked by the Compose listener; fix = inter-broker listener + `transactional.id`). A zombie owner (e.g. evicted after `max.poll.interval.ms` 300s mid-handler) can still append; restore discards interleaved broken groups but two writers can still both decide. Same class as seat-writer.
+- A stuck `PAYMENT_UNKNOWN` refund whose requeued delivery returns `NOT_CHARGED` stays `REFUND_STUCK` (arguably `FAILED`).
+- Saga restore replays `saga.v1` from 0 with no snapshots; a revoke waits for the restore, so it must stay well under the ~300s rebalance timeout.
+- `serving` in `PartitionedCommandConsumer` is one global flag, not per partition (stale-batch gap judged practically unreachable).
+- An unknown future saga fact type is skipped before the decision-group header check (downgrade hazard).
+- e2e leaves ~11 performances per run in `events.v1` (infinite retention; catch-up in setup grew 16s -> 34s over the session's runs) and uncleaned Redis/Postgres rows.
+- Web has no checkout UI; cancel has no admin auth; no HTTP-level test of `ValidationPipe` wiring.
+- Phase 4's (A), (D), restore-rejection, `ensureTopics`, `EventConsumer.stop()` and the Phase 2 k6 proof are unchanged.
 
 ## Results log
 

@@ -13,6 +13,8 @@
 // decision's facts are a GROUP -- each carries its index/total (headers) and the input's eventId
 // (causationId). A crash mid-append leaves a partial group; restore folds only COMPLETE groups, so
 // the redelivered input re-decides against the pre-decision state and appends a full group.
+// The saga producer has no enable.idempotence, so a retry can duplicate a fact: apply must stay
+// set-not-accumulate (a duplicated fact is then harmless).
 // ponytail: no producer fencing -- a zombie second owner could interleave groups (same class as
 // seat-writer); fence with transactional.id once the broker's inter-broker listener is fixed.
 

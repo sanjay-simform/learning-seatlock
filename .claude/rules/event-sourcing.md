@@ -64,6 +64,43 @@ only the newest per key.
 - `ExpireHold` is not in the writer's idempotency cache (that key extraction is `HoldSeats`-only);
   `decide` itself is idempotent.
 
+## Reservation confirm and performance cancel
+
+- `ConfirmReservation { performanceId, holdId, nowMs }` (issued by the saga host, `nowMs` = host clock like `ExpireHold`):
+  all seats `HELD` under `holdId` and unexpired (`nowMs < expiresAtMs`, or no TTL) -> `ReservationConfirmed { seatIds, holdId }`;
+  a repeat confirm (nothing HELD, seats already `SOLD` under that hold) re-emits the same `ReservationConfirmed`
+  (consumers — saga, projector — must tolerate the duplicate); otherwise `HoldConfirmRejected` `HOLD_NOT_FOUND`
+  (also an expired hold: `HoldExpired` may not have run yet).
+- `SOLD` keeps its `holdId`. `HoldExpired` never frees a `SOLD` seat (`apply` only touches seats `HELD` under that hold).
+- `CancelPerformance { performanceId }` -> `PerformanceCancelled { seatIds }`: every seat of the performance becomes `CANCELLED`
+  (terminal). Unknown or already fully cancelled performance -> no event.
+
+## Saga (checkout)
+
+Pure machine `checkoutMachine` in `libs/domain/src/lib/checkout` (same `{initial, decide, apply}` contract; state = orders
+keyed by orderId). Hosted by `workflow` (`apps/workflow/src/app/saga/`), a stateful single writer per partition.
+
+- Inputs (`SagaInput`): `StartCheckout`, `PaymentResult`, `RefundResult`, `PaymentTimeoutElapsed`, `RefundGaveUp`
+  (on `saga-commands.v1`) + seat facts `ReservationConfirmed`, `HoldConfirmRejected`, `HoldExpired`, `PerformanceCancelled`
+  (from `events.v1`). Facts (`SagaEvent`, on `saga.v1`): `CheckoutStarted`, `PaymentRequested`, `PaymentSucceeded`,
+  `PaymentFailed`, `PaymentUnknown`, `ConfirmRequested`, `OrderConfirmed`, `RefundRequested`, `OrderRefunded`,
+  `RefundStuck`, `OrderFailed`. Effects (`Charge`, `Timeout`, `Confirm`, `Refund`) are derived, never stored.
+- Facts before effects: decide -> append facts (awaited) -> fold -> perform effects. An effect that fails throws; the
+  restart replays `saga.v1` and re-emits `pendingEffects` (idempotent downstream). One decision = one fact group
+  (`x-saga-group-*` headers); restore folds only complete groups, so a crash mid-append is re-decided from the redelivered input.
+- Idempotent downstream: `paymentId` = `orderId`; `refundId` = `${orderId}:refund:${reason}`; `ConfirmReservation` is
+  idempotent in the seat aggregate. Duplicate inputs make `decide` return `[]`.
+- Payment: up to 3 attempts (`MAX_PAYMENT_ATTEMPTS`), each with a timeout; after the third -> `PaymentUnknown` +
+  `RefundRequested(PAYMENT_UNKNOWN)` (the charge may have landed). A confirm rejected after payment -> `HOLD_LOST` refund.
+  `PerformanceCancelled` refunds PAID/CONFIRMED orders of that performance (`PERFORMANCE_CANCELLED`).
+- Late-payment rule: a `SUCCEEDED` `PaymentResult` after the order concluded "not charged" (FAILED / PAYMENT_FAILED /
+  refunding for unknown) emits `PaymentSucceeded` + `RefundRequested(LATE_PAYMENT)` — never leak a charge.
+- A `RefundResult` is tied to its refund by `reason`; a non-matching one is ignored. `NOT_CHARGED` from REFUNDING -> `OrderFailed` (unless a charge was observed: then it stays REFUNDING).
+- `RefundGaveUp` (refund dead-lettered) -> `RefundStuck` -> status `REFUND_STUCK`. Terminal only for the `StartCheckout`
+  gate: a matching `SUCCEEDED` refund (e.g. after `./x dlq requeue payment.refund`) resolves it to `REFUNDED`.
+  A requeued `NOT_CHARGED` answer leaves it `REFUND_STUCK` (known gap).
+- Producer has no idempotence and no fencing: `apply` must stay set-not-accumulate so a duplicated fact is harmless.
+
 ## Idempotency
 
 - Commands carry a client-supplied `idempotencyKey`. The writer keeps a bounded LRU of recent keys

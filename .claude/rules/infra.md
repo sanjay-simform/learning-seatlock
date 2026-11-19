@@ -49,6 +49,7 @@ port (e.g. `kafka:9092`).
 
 Key vars: `KAFKA_BROKERS`, `POSTGRES_URL`, `REDIS_URL`, `RABBITMQ_URL`, `JWT_PRIVATE_KEY`,
 `NOTIFICATION_DRIVER` (default `log`), `HOLD_TTL_SECONDS` (default 300, max 86400),
+`PAYMENT_TIMEOUT_MS` (workflow saga: ms a PSP charge attempt may go unanswered; default 10000, 100..600000),
 `SEAT_PROFILE`, `LOG_DIR`.
 
 `NOTIFICATION_DRIVER`: only `log` is implemented — `workflow` aborts startup on anything else.

@@ -22,6 +22,8 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.events.v1` | `performanceId` | 6 (dev) | infinite (source of truth) |
 | `seatlock.snapshots.v1` | `performanceId:partition` | 6 (dev) | **compacted** |
 | `seatlock.telemetry.v1` | `sessionId` | 3 (dev) | 1h |
+| `seatlock.saga.v1` | `performanceId` | 6 (dev) | infinite — checkout saga facts (workflow-written, decision-group headers) |
+| `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `CancelPerformance`, `RefundGaveUp`) |
 
 Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
 commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the
@@ -123,6 +125,25 @@ route and log without deserializing the payload.
   them loses them until the next rebalance (found live). Multi-topic `start()` throws if the
   topics' partition counts differ.
 
+- **Kafka transactions do not work on the Compose broker.** The broker advertises
+  `PLAINTEXT://localhost:19092` and also uses it for inter-broker traffic; 19092 is not bound inside
+  the container, so the transaction coordinator cannot reach itself and every transactional produce
+  returns `NOT_ENOUGH_REPLICAS` (spike: `.superpowers/sdd/2026-11-18-phase5-saga/task-7-report.md`;
+  the library itself supports transactions). Fix would be a separate inter-broker listener in
+  `docker-compose.yml` — not done. Hence the saga's decision-group headers and no producer fencing.
+- **Every `saga.v1` / `saga-commands.v1` produce MUST pass an explicit partition** (`partitionForKey`),
+  as for commands/events. The saga producer has no `enable.idempotence`: a producer retry can duplicate
+  a fact, which is safe only because saga `apply` sets state and never accumulates — keep it that way.
+- **Saga decision groups**: each fact of one decision carries headers `x-saga-group-index` / `x-saga-group-total`
+  (causationId = the input's eventId). Restore folds only complete contiguous groups; a missing/invalid
+  header is a fatal restore failure.
+- **Decode policy (`checkout-codec`)**: unknown envelope type -> `undefined` (forward compat); a known type
+  with an unknown/empty outcome or reason throws `SagaCodecError`, which saga host and projector treat as fatal, never skip.
+- **Saga consumer caveats** (on top of the two `PartitionedCommandConsumer` gotchas above): `serving` is one
+  global flag, not per partition; `max.poll.interval.ms` (300s) bounds one batch's handling, and a member
+  evicted mid-handler can be a zombie (no producer fencing); a revoke waits for the whole restore, and saga
+  restore is replay-from-0 with no snapshots, so it must stay well under that 300s.
+
 ## Consumer rules
 
 - **Manual offset commit only** in `seat-writer` (commit after state mutation + event append).
@@ -134,7 +155,7 @@ route and log without deserializing the payload.
 ## RabbitMQ topology
 
 Declared idempotently by `WorkQueue.connect(queues)` (amqplib, `libs/messaging`; Nest's RMQ
-transport cannot declare exchanges/DLX). Implemented queues: `hold.expire`, `notify.email`.
+transport cannot declare exchanges/DLX). Implemented queues: `hold.expire`, `notify.email`, `payment.charge`, `payment.refund`, `payment.timeout` (each with its DLQ).
 Planned (later phases, not built): `notify.push`, `ticket.issue`, `webhook.deliver`.
 
 ```
@@ -158,8 +179,12 @@ q.<k> : durable, x-dead-letter-exchange=seatlock.dlx, x-dead-letter-routing-key=
   and `destroyTopologyAndClose()` is a prefix-scoped drop. Production names are unprefixed.
 - Inspect/requeue dead letters with `./x dlq` (real DLQ depth, then the first 20 per queue:
   messageId, retries, `x-last-error` — or the `x-death` reason when absent) and
-  `./x dlq requeue <hold.expire|notify.email>` (resets retry count, republishes to
+  `./x dlq requeue <hold.expire|notify.email|payment.charge|payment.refund|payment.timeout>` (resets retry count, republishes to
   `seatlock.work`, prints the count).
 - A closed publish/consumer channel or connection is fatal (`process.exit(1)`), not retried.
+
+- `WorkQueue.consume` takes an optional `onDeadLetter` hook, called after a successful DLX publish
+  (retried 3x, 200ms backoff; on exhaustion logged, message acked, stays in the DLQ). `payment.refund` uses it
+  to send `RefundGaveUp` to saga-commands.v1 -> `RefundStuck`.
 
 `prefetch` is the backpressure knob. Default 10. Tune per queue, never globally.

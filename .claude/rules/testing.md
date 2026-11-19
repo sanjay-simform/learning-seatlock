@@ -26,6 +26,10 @@ Runs against **live Compose infra** (`./x up infra`), not Testcontainers. Real K
 Postgres. Covers what only breaks in the real thing:
 
 - command → event → projection → read model, end to end
+- checkout saga (`apps/workflow/test/saga.e2e.spec.ts`): spawns real seat-writer + projector + workflow, 11 scenarios
+  (payment ok/decline/flaky/timeout/lost/slow/dup, workflow SIGKILL mid-order, 20-order mass refund, stuck refund + DLQ
+  requeue). Run: `pnpm nx test workflow` (needs `infra` + `queues` up, ports 3002-3004 free). ~140s for the file, ~38s of it the
+  retry-exhaustion scenario; setup catch-up grows as events.v1 accumulates test performances.
 - replay: drop a read model, reset the group, rebuild, assert identical state
 - redelivery: publish the same event twice, assert the projection is unchanged
 - writer restart mid-flight: assert no oversell and no lost command
@@ -70,6 +74,13 @@ three more, not caught by typecheck:
 - A SIGKILLed consumer's group answers `deleteGroups` with "group is not empty" until its
   `session.timeout.ms` elapses (librdkafka default 45s; `libs/messaging` group consumers now set 6s) — set a short explicit session timeout and
   retry the delete instead of assuming a kill makes a group immediately deletable.
+- Saga e2e lessons: assert exactly-once on the **saga facts** (replayed from the run's saga topic once the
+  saga group's lag is 0), not on the mock PSP's per-process ledger — it resets on a workflow restart and cannot see a
+  double charge across one. "Exactly once" counters must be real (the PSP counters never incremented until review
+  caught it; now `chargeRequests`/`chargeCount`). Files outside the tsconfig were never typechecked:
+  `apps/workflow/tsconfig.spec.json` now covers `test/`. `apps/workflow/vitest.config.mts` sets `fileParallelism: false`
+  because specs spawn services on fixed ports (Nx `parallelism:false` only serializes Nx tasks, not files in one task).
+  Saga topics are run-scoped via `WORKFLOW_SAGA_TOPIC` / `WORKFLOW_SAGA_COMMANDS_TOPIC` (+ `WORK_QUEUE_PREFIX`).
 - `./x check` = lint + typecheck + test on affected projects. Run before every commit. "test"
   includes the live integration specs (messaging WorkQueue/ensure-topics/replay, projector,
   workflow, seat-writer), so it needs Compose `infra` + `queues` up and ports 3002-3004 free.

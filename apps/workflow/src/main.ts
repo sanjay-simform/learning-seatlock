@@ -9,6 +9,7 @@ import {
   KafkaProducer,
   PartitionedCommandConsumer,
   SAGA_COMMANDS_TOPIC,
+  SAGA_TOPIC,
   WorkQueue,
   consumerGroup,
   ensureTopics,
@@ -31,9 +32,12 @@ async function bootstrap() {
   // Prefix/group/topic overrides exist for integration tests only (same pattern as projector's PROJECTOR_EVENTS_TOPIC).
   const prefix = process.env['WORK_QUEUE_PREFIX'] ?? '';
   const eventsTopic = process.env['WORKFLOW_EVENTS_TOPIC'] ?? EVENTS_TOPIC;
+  const sagaTopic = process.env['WORKFLOW_SAGA_TOPIC'] ?? SAGA_TOPIC;
+  const sagaCommandsTopic = process.env['WORKFLOW_SAGA_COMMANDS_TOPIC'] ?? SAGA_COMMANDS_TOPIC;
   const { queues } = topology(prefix);
 
-  // Create-only and idempotent: the saga consumer and producers need saga.v1 / saga-commands.v1 to exist.
+  // Create-only and idempotent: the saga consumer and producers need saga.v1 / saga-commands.v1 to exist
+  // (test-only overridden topics are created by the test).
   await ensureTopics({ brokers });
 
   const queue = new WorkQueue({ prefix });
@@ -41,7 +45,7 @@ async function bootstrap() {
 
   const producer = new KafkaProducer({ 'bootstrap.servers': brokers });
   await producer.connect();
-  const sendSagaCommand = createSendSagaCommand(producer);
+  const sendSagaCommand = createSendSagaCommand(producer, sagaCommandsTopic);
 
   await queue.consume(queues.holdExpire, createExpireHandler(producer));
   await queue.consume(queues.notifyEmail, sendNotification);
@@ -56,15 +60,15 @@ async function bootstrap() {
   });
   await consumer.start();
 
-  const host = new SagaHost(createSagaPorts({ brokers, producer, queue, queues }), {
+  const host = new SagaHost(createSagaPorts({ brokers, sagaTopic, producer, queue, queues }), {
     eventsTopic,
-    sagaCommandsTopic: SAGA_COMMANDS_TOPIC,
+    sagaCommandsTopic,
     paymentTimeoutMs,
   });
   const sagaConsumer = new PartitionedCommandConsumer({
     brokers,
     groupId: consumerGroup('workflow', process.env['WORKFLOW_SAGA_GROUP_PURPOSE'] ?? 'saga'),
-    topics: [eventsTopic, SAGA_COMMANDS_TOPIC],
+    topics: [eventsTopic, sagaCommandsTopic],
     restorePartition: (partition) => host.restorePartition(partition),
     onMessage: (message) => host.handleMessage(message),
     onPartitionsRevoked: (partitions) => host.onPartitionsRevoked(partitions),

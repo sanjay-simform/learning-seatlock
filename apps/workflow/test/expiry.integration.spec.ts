@@ -10,7 +10,7 @@
 // seat-writer would stall its shared group for session.timeout.ms (6s).
 
 import type { ChildProcess } from 'node:child_process';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Command, DomainEvent } from '@seatlock/domain';
 import {
   COMMANDS_TOPIC,
@@ -20,7 +20,9 @@ import {
   KafkaProducer,
   WorkQueue,
   consumerGroup,
+  createTopic,
   deleteConsumerGroup,
+  deleteTopic,
   getConsumerLag,
   partitionForKey,
   topology,
@@ -36,6 +38,9 @@ const WORKFLOW_PURPOSE = `holds-${RUN_ID}`;
 const WORKFLOW_GROUP = consumerGroup('workflow', WORKFLOW_PURPOSE);
 // workflow also starts the saga consumer: give it a run-scoped group, never the shared one.
 const SAGA_PURPOSE = `saga-${RUN_ID}`;
+// ...and run-scoped saga topics: this test must never touch the shared saga.v1 / saga-commands.v1.
+const SAGA_TOPIC = `seatlock.test.saga.${RUN_ID}`;
+const SAGA_COMMANDS_TOPIC = `seatlock.test.saga-commands.${RUN_ID}`;
 const meta = { correlationId: RUN_ID, causationId: RUN_ID };
 
 interface Seen {
@@ -90,6 +95,8 @@ function startWorkflow(): ChildProcess {
     WORK_QUEUE_PREFIX: PREFIX,
     WORKFLOW_GROUP_PURPOSE: WORKFLOW_PURPOSE,
     WORKFLOW_SAGA_GROUP_PURPOSE: SAGA_PURPOSE,
+    WORKFLOW_SAGA_TOPIC: SAGA_TOPIC,
+    WORKFLOW_SAGA_COMMANDS_TOPIC: SAGA_COMMANDS_TOPIC,
   });
 }
 
@@ -109,6 +116,12 @@ describe('hold expiry end to end', () => {
   const hold = (performanceId: string, holdId: string, ttlSeconds: number) =>
     send({ type: 'HoldSeats', performanceId, seatIds: ['A-1'], holdId, requestedAtMs: Date.now(), ttlSeconds });
 
+  // Same partition count as events.v1: the saga consumer co-partitions them (and asserts it).
+  beforeAll(async () => {
+    await createTopic(brokers(), SAGA_TOPIC, DEV_PARTITION_COUNT);
+    await createTopic(brokers(), SAGA_COMMANDS_TOPIC, DEV_PARTITION_COUNT);
+  });
+
   afterAll(async () => {
     await killGroup(workflow);
     await killGroup(writer);
@@ -124,6 +137,8 @@ describe('hold expiry end to end', () => {
       await deleteConsumerGroup(brokers(), consumerGroup('workflow', SAGA_PURPOSE));
     }
     if (readerStarted) await deleteConsumerGroup(brokers(), READER_GROUP);
+    await deleteTopic(brokers(), SAGA_TOPIC);
+    await deleteTopic(brokers(), SAGA_COMMANDS_TOPIC);
   }, 60_000);
 
   it('frees the seat after the TTL, ignores stale expiries, survives a workflow restart', async () => {

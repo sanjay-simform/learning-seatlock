@@ -34,7 +34,8 @@ function fakePorts(log: SagaEvent[] = [], failOn?: string) {
     publishCharge: (t, m) => record('charge', t, m),
     publishRefund: (t, m) => record('refund', t, m),
     armPaymentTimeout: (t, d, m) => record('timeout', t, d, m),
-    sendConfirmReservation: ({ nowMs: _n, ...cmd }, m) => record('confirm', cmd, m),
+    // nowMs is the host's clock: dropped so specs can toEqual the rest.
+    sendConfirmReservation: ({ type, performanceId, holdId }, m) => record('confirm', { type, performanceId, holdId }, m),
   };
   return { ports, calls, log };
 }

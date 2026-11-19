@@ -67,12 +67,19 @@ export function decide(state: SagaState, input: SagaInput): readonly SagaEvent[]
           { type: 'ConfirmRequested', ...ref, holdId: order.holdId },
         ];
       }
+      if (order.chargeObserved) return [];
+      // Late charge on a stuck unknown-outcome refund: observe it and resume THAT refund (same
+      // reason -> same refundId, idempotent at the PSP). Back in REFUNDING with chargeObserved, a
+      // NOT_CHARGED arriving after this is ignored, so arrival order cannot leak the charge.
+      if (order.status === 'REFUND_STUCK' && order.refundReason) {
+        return [{ type: 'PaymentSucceeded', ...ref }, refund(input.orderId, order, order.refundReason)];
+      }
       // Late success after the order concluded "not charged": the money moved anyway, so
-      // record it and refund it. REFUNDED/REFUND_STUCK without an observed charge means the
-      // unknown-outcome refund found (or is stuck on) this very charge — not a new one.
+      // record it and refund it. REFUNDED without an observed charge means the unknown-outcome
+      // refund found this very charge — not a new one.
       const concludedUncharged =
         order.status === 'FAILED' || order.status === 'PAYMENT_FAILED' || order.status === 'REFUNDING';
-      if (order.chargeObserved || !concludedUncharged) return [];
+      if (!concludedUncharged) return [];
       return [{ type: 'PaymentSucceeded', ...ref }, refund(input.orderId, order, 'LATE_PAYMENT')];
     }
 

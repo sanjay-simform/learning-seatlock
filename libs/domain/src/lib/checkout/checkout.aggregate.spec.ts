@@ -304,6 +304,34 @@ describe('checkout saga — refund stuck', () => {
     expect(pendingEffects(state)).toEqual([{ type: 'Refund', ...ref, reason: 'LATE_PAYMENT' }]);
   });
 
+  it('stuck + late SUCCEEDED first resumes the PAYMENT_UNKNOWN refund; a later NOT_CHARGED is ignored', () => {
+    const resumed = [succeeded, refundRequested('PAYMENT_UNKNOWN')];
+    expect(spec.given(stuckRun).when(paySucceeded)).toEqual(resumed);
+    const { state, log } = run([paySucceeded, refundNotCharged], stuckRun);
+    expect(log).toEqual([...stuckRun, ...resumed]);
+    expect(state['o1']).toMatchObject({ status: 'REFUNDING', refundReason: 'PAYMENT_UNKNOWN', chargeObserved: true });
+    expect(pendingEffects(state)).toEqual([{ type: 'Refund', ...ref, reason: 'PAYMENT_UNKNOWN' }]);
+    expect(spec.given([...stuckRun, ...resumed]).when(paySucceeded)).toEqual([]); // (c) duplicate
+    expect(spec.given([...stuckRun, ...resumed]).when(refundOk)).toEqual([refunded]);
+  });
+
+  it('stuck: both arrival orders of NOT_CHARGED / late SUCCEEDED end REFUNDED (charge refunded)', () => {
+    const orders: SagaInput[][] = [
+      [refundNotCharged, paySucceeded, refundOkFor('LATE_PAYMENT')],
+      [paySucceeded, refundNotCharged, refundOk],
+    ];
+    for (const inputs of orders) {
+      const { state } = run(inputs, stuckRun);
+      expect(state['o1']).toMatchObject({ status: 'REFUNDED', chargeObserved: true });
+      expect(pendingEffects(state)).toEqual([]);
+    }
+  });
+
+  it('stuck with an observed charge: duplicate SUCCEEDED is a no-op', () => {
+    const lateStuck: SagaEvent[] = [...notChargedRun, succeeded, refundRequested('LATE_PAYMENT'), { type: 'RefundStuck', ...ref }];
+    expect(spec.given(lateStuck).when(paySucceeded)).toEqual([]);
+  });
+
   it('stuck with an observed charge: NOT_CHARGED never concludes it', () => {
     const lateStuck: SagaEvent[] = [
       ...notChargedRun,

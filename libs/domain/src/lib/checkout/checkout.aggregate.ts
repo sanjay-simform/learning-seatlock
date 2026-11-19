@@ -90,9 +90,13 @@ export function decide(state: SagaState, input: SagaInput): readonly SagaEvent[]
       const order = state[input.orderId];
       // Only the result of the refund currently owed counts: a stale/redelivered result of an
       // earlier refund (e.g. PAYMENT_UNKNOWN, superseded by LATE_PAYMENT) is ignored.
-      if (!order || order.status !== 'REFUNDING' || input.reason !== order.refundReason) return [];
+      if (!order || input.reason !== order.refundReason) return [];
       const ref = { orderId: input.orderId, performanceId: order.performanceId };
-      if (input.outcome === 'SUCCEEDED') return [{ type: 'OrderRefunded', ...ref }];
+      // A refund that reached the PSP is a fact: it resolves a stuck refund too (DLQ requeue).
+      if (input.outcome === 'SUCCEEDED' && (order.status === 'REFUNDING' || order.status === 'REFUND_STUCK')) {
+        return [{ type: 'OrderRefunded', ...ref }];
+      }
+      if (order.status !== 'REFUNDING') return [];
       // NOT_CHARGED never concludes an order we saw charged: it stays REFUNDING (refund re-emitted
       // on restore) rather than leak the money. Only an unobserved charge (PAYMENT_UNKNOWN) fails.
       if (order.chargeObserved) return [];

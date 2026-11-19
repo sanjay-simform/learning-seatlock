@@ -235,7 +235,8 @@ describe('checkout saga — duplicates and late inputs', () => {
     const refundedRun = [...unknownRun, refunded];
     const stuckRun: SagaEvent[] = [...unknownRun, { type: 'RefundStuck', ...ref }];
     for (const given of [refundedRun, stuckRun, notChargedRun, declinedRun]) {
-      expect(spec.given(given).when(refundOk)).toEqual([]);
+      // A matching successful refund resolves a STUCK refund (see 'refund stuck'); a no-op everywhere else.
+      if (given !== stuckRun) expect(spec.given(given).when(refundOk)).toEqual([]);
       expect(spec.given(given).when(refundNotCharged)).toEqual([]);
       expect(spec.given(given).when(payDeclined)).toEqual([]);
       expect(spec.given(given).when(timeout(3))).toEqual([]);
@@ -268,6 +269,24 @@ describe('checkout saga — refund stuck', () => {
 
   it('RefundGaveUp outside REFUNDING is a no-op', () => {
     expect(spec.given(paid).when({ type: 'RefundGaveUp', orderId: 'o1' })).toEqual([]);
+  });
+
+  const stuckRun: SagaEvent[] = [...unknownRun, { type: 'RefundStuck', ...ref }];
+
+  it('a successful refund of the stuck reason (DLQ requeue) resolves it -> REFUNDED', () => {
+    expect(spec.given(stuckRun).when(refundOk)).toEqual([refunded]);
+    expect(statusAfter([...stuckRun, refunded])).toBe('REFUNDED');
+  });
+
+  it('stuck: wrong-reason success or NOT_CHARGED is a no-op; duplicate after REFUNDED is a no-op', () => {
+    expect(spec.given(stuckRun).when(refundOkFor('HOLD_LOST'))).toEqual([]);
+    expect(spec.given(stuckRun).when(refundNotCharged)).toEqual([]);
+    expect(spec.given([...stuckRun, refunded]).when(refundOk)).toEqual([]);
+  });
+
+  it('REFUND_STUCK keeps its refund reason and owes nothing on restore', () => {
+    expect(fold(stuckRun)['o1']?.refundReason).toBe('PAYMENT_UNKNOWN');
+    expect(pendingEffects(fold(stuckRun))).toEqual([]);
   });
 });
 

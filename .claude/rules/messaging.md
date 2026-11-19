@@ -23,7 +23,7 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.snapshots.v1` | `performanceId:partition` | 6 (dev) | **compacted** |
 | `seatlock.telemetry.v1` | `sessionId` | 3 (dev) | 1h |
 | `seatlock.saga.v1` | `performanceId` | 6 (dev) | infinite — checkout saga facts (workflow-written, decision-group headers) |
-| `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `CancelPerformance`, `RefundGaveUp`) |
+| `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `RefundGaveUp`); `CancelPerformance` goes to `commands.v1` (seat-writer) |
 
 Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
 commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the
@@ -143,6 +143,12 @@ route and log without deserializing the payload.
   global flag, not per partition; `max.poll.interval.ms` (300s) bounds one batch's handling, and a member
   evicted mid-handler can be a zombie (no producer fencing); a revoke waits for the whole restore, and saga
   restore is replay-from-0 with no snapshots, so it must stay well under that 300s.
+- **Phase 5 rollout order and rollback.** A pre-Phase-5 seat-writer does not know `ConfirmReservation` /
+  `CancelPerformance`: it logs `unrecognized command type, skipping` and commits the offset, so the command
+  is lost. Deploy seat-writer BEFORE workflow and api-gateway. Rolling seat-writer BACK past Phase 5 is
+  unsafe: the old replay skips `ReservationConfirmed` / `PerformanceCancelled`, so SOLD seats come back as
+  HELD, expire and can be resold (oversell). Do not roll it back without restoring from a snapshot taken
+  after the new statuses are handled, or re-seeding.
 
 ## Consumer rules
 

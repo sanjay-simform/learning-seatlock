@@ -122,7 +122,7 @@ OPEN, parked (not fixed):
 - **(A) Hold stuck forever** if `ExpireHold` is rejected `NOT_YET_EXPIRED` (workflow arms the timer and
   stamps `ExpireHold.nowMs` from the same clock, so api-gateway/workflow skew cancels out; realistic
   triggers are the workflow host clock stepping backwards between arming and firing, the timer
-  consumed by another workflow instance whose clock is behind, or early broker delivery) or its produce exhausts retries into the DLQ. The DLQ half
+  consumed by another workflow instance whose clock is behind, or early broker delivery) or its produce exhausts retries into the DLQ (likewise, if the Phase 5 `payment.timeout` -> `saga-commands.v1` produce dead-letters, an order stays `PENDING_PAYMENT` until the next saga restore re-arms the timer). The DLQ half
   is recoverable via `./x dlq requeue hold.expire`; the rejection half is not (only visible as a
   workflow `warn` log). Cheap fix exists — in the expire handler, if `Date.now() <
   timer.expiresAtMs`, republish the timer delayed by the remainder + margin instead of sending
@@ -166,6 +166,7 @@ Findings (review or running; none by typecheck):
 8. Two spawning specs in one vitest project ran concurrently on fixed ports (`fileParallelism: false` now). `workflow/test/` was not typechecked (`tsconfig.spec.json` now).
 9. Refund dead-letter -> `RefundGaveUp` failed silently if the hook threw; the `onDeadLetter` hook is retried 3x.
 10. Final review (a reproduction found it): a stuck `PAYMENT_UNKNOWN` refund whose requeued delivery answered `NOT_CHARGED` stayed `REFUND_STUCK`, so a charge landing afterwards was swallowed — charged, nothing owed. Fixed in the domain: that `NOT_CHARGED` concludes `OrderFailed(NOT_CHARGED)` from `REFUND_STUCK` too, and the late `SUCCEEDED` then refunds as `LATE_PAYMENT`.
+11. Other final-review fixes: `RefundGaveUp` now carries the dead-lettered refund's `reason` and only marks that refund stuck (a stale PAYMENT_UNKNOWN dead letter could strand a LATE_PAYMENT refund); `HoldConfirmRejected` always decodes (unknown reason -> `HOLD_NOT_FOUND`) so a PAID order is always refunded; holdId (the checkout capability) is no longer exposed by the seatmap REST response or realtime snapshot/deltas. Rollout order / rollback rule: `messaging.md` gotchas.
 
 OPEN, parked (not fixed):
 - No producer fencing on `saga.v1` (Kafka transactions blocked by the Compose listener; fix = inter-broker listener + `transactional.id`). A zombie owner (e.g. evicted after `max.poll.interval.ms` 300s mid-handler) can still append; restore discards interleaved broken groups but two writers can still both decide. Same class as seat-writer.
@@ -174,6 +175,8 @@ OPEN, parked (not fixed):
 - An unknown future saga fact type is skipped before the decision-group header check (downgrade hazard).
 - e2e leaves ~11 performances per run in `events.v1` (infinite retention; catch-up in setup grew 16s -> 34s over the session's runs) and uncleaned Redis/Postgres rows.
 - Web has no checkout UI; cancel has no admin auth; no HTTP-level test of `ValidationPipe` wiring.
+- Client-chosen `amountCents` is never checked against a price (no price catalog yet, only `priceTierId`).
+- `paymentToken` is stored in `saga.v1` (`CheckoutStarted`): fine for mock tokens; a real PSP needs a token reference instead.
 - Phase 4's (A), (D), restore-rejection, `ensureTopics`, `EventConsumer.stop()` and the Phase 2 k6 proof are unchanged.
 
 ## Results log

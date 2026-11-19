@@ -16,7 +16,21 @@ const meta = { correlationId: 'corr', causationId: 'cause' };
 
 type Call = [string, ...unknown[]];
 
-function fakePorts(log: SagaEvent[] = [], failOn?: string) {
+/** A saga.v1 record as the fake log keeps it (meta is derived at replay time). */
+interface Logged {
+  readonly event: SagaEvent;
+  readonly decisionId: string;
+  readonly index: number;
+  readonly total: number;
+}
+
+/** Complete decision groups, as a healthy writer would have appended them. */
+function decisions(...groups: (readonly SagaEvent[])[]): Logged[] {
+  return groups.flatMap((g, d) => g.map((event, index) => ({ event, decisionId: `d${d}`, index, total: g.length })));
+}
+
+/** `crashAfterFacts`: the append "crashes" (rejects) once that many facts of a decision are durable. */
+function fakePorts(log: Logged[] = [], failOn?: string, crashAfterFacts?: number) {
   const calls: Call[] = [];
   const record = (name: string, ...args: unknown[]) => {
     calls.push([name, ...args]);
@@ -24,11 +38,15 @@ function fakePorts(log: SagaEvent[] = [], failOn?: string) {
     return Promise.resolve();
   };
   const ports: SagaPorts = {
-    replaySagaLog: async (_p, onEvent) => {
-      log.forEach((e, i) => onEvent(e, { correlationId: `c-${e.orderId}`, causationId: `e${i}` }));
+    replaySagaLog: async (_p, onFact) => {
+      log.forEach((f, i) => onFact({ ...f, meta: { correlationId: `c-${f.event.orderId}`, causationId: `f${i}` } }));
     },
     appendSagaEvents: (p, events, m) => {
-      log.push(...events); // a durable append: survives into the next restore
+      // A durable append, fact by fact: survives into the next restore.
+      for (const [index, event] of events.entries()) {
+        if (index === crashAfterFacts) return Promise.reject(new Error('crash mid-append'));
+        log.push({ event, decisionId: m.causationId, index, total: events.length });
+      }
       return record('append', p, events, m);
     },
     publishCharge: (t, m) => record('charge', t, m),
@@ -67,17 +85,19 @@ const chargeEffects = (m: EnvelopeMeta): Call[] => [
 
 describe('SagaHost', () => {
   it('restore folds the replayed log and re-emits exactly the pending effects', async () => {
-    const { ports, calls } = fakePorts([
-      ...started,
-      { type: 'CheckoutStarted', orderId: 'o2', performanceId: 'perf', holdId: 'h2', paymentToken: 't', amountCents: 1 },
-      { type: 'PaymentRequested', orderId: 'o2', performanceId: 'perf', attempt: 1 },
-      { type: 'PaymentFailed', orderId: 'o2', performanceId: 'perf', reason: 'DECLINED' },
-      { type: 'OrderFailed', orderId: 'o2', performanceId: 'perf', reason: 'DECLINED' },
-    ]);
+    const { ports, calls } = fakePorts(
+      decisions(started, [
+        { type: 'CheckoutStarted', orderId: 'o2', performanceId: 'perf', holdId: 'h2', paymentToken: 't', amountCents: 1 },
+        { type: 'PaymentRequested', orderId: 'o2', performanceId: 'perf', attempt: 1 },
+      ], [
+        { type: 'PaymentFailed', orderId: 'o2', performanceId: 'perf', reason: 'DECLINED' },
+        { type: 'OrderFailed', orderId: 'o2', performanceId: 'perf', reason: 'DECLINED' },
+      ]),
+    );
     const host = hostWith(ports);
     await host.restorePartition(P);
-    // o1 owes its charge + timer on its own chain (latest fact = e1); terminal o2 owes nothing.
-    expect(calls).toEqual(chargeEffects({ correlationId: 'c-o1', causationId: 'e1' }));
+    // o1 owes its charge + timer on its own chain (latest fact = f1); terminal o2 owes nothing.
+    expect(calls).toEqual(chargeEffects({ correlationId: 'c-o1', causationId: 'f1' }));
     expect(host.status()).toEqual({ readyPartitions: [P], orders: { PENDING_PAYMENT: 1, PAYMENT_FAILED: 1 } });
   });
 
@@ -92,7 +112,7 @@ describe('SagaHost', () => {
   });
 
   it('PaymentResult SUCCEEDED -> ConfirmReservation; ReservationConfirmed seat fact -> OrderConfirmed', async () => {
-    const { ports, calls } = fakePorts([...started]);
+    const { ports, calls } = fakePorts(decisions(started));
     const host = hostWith(ports);
     await host.restorePartition(P);
     calls.length = 0;
@@ -111,7 +131,7 @@ describe('SagaHost', () => {
   });
 
   it('decline path: facts only, no effects', async () => {
-    const { ports, calls } = fakePorts([...started]);
+    const { ports, calls } = fakePorts(decisions(started));
     const host = hostWith(ports);
     await host.restorePartition(P);
     calls.length = 0;
@@ -129,7 +149,7 @@ describe('SagaHost', () => {
 
   it('maps each saga seat fact (HoldConfirmRejected / PerformanceCancelled -> Refund; HoldExpired -> nothing)', async () => {
     const run = async (fact: DomainEvent) => {
-      const { ports, calls } = fakePorts([...paid]);
+      const { ports, calls } = fakePorts(decisions(started, paid.slice(2)));
       const host = hostWith(ports);
       await host.restorePartition(P);
       calls.length = 0;
@@ -168,7 +188,7 @@ describe('SagaHost', () => {
 
     const restarted = fakePorts(log); // the appended facts are durable
     await hostWith(restarted.ports).restorePartition(P);
-    expect(restarted.calls).toEqual(chargeEffects({ correlationId: 'c-o1', causationId: 'e1' }));
+    expect(restarted.calls).toEqual(chargeEffects({ correlationId: 'c-o1', causationId: 'f1' }));
   });
 
   it('append failure: nothing performed, state unchanged', async () => {
@@ -196,6 +216,86 @@ describe('SagaHost', () => {
     host.onPartitionsRevoked([P]);
     await expect(host.handleMessage(cmdMsg(start))).rejects.toThrow('not restored');
     expect(host.status().readyPartitions).toEqual([]);
+  });
+});
+
+describe('SagaHost decision atomicity (crash between facts of one decision)', () => {
+  /** End state with no crash vs. crash after the first fact + restart + redelivery of the SAME input. */
+  async function compare(seed: Logged[], input: Message) {
+    const clean = fakePorts([...seed]);
+    const cleanHost = hostWith(clean.ports);
+    await cleanHost.restorePartition(P);
+    clean.calls.length = 0; // compare only what the input itself causes
+    await cleanHost.handleMessage(input);
+
+    const crashed = fakePorts([...seed], undefined, 1);
+    const crashedHost = hostWith(crashed.ports);
+    await crashedHost.restorePartition(P);
+    await expect(crashedHost.handleMessage(input)).rejects.toThrow('crash mid-append');
+    expect(crashed.log).toHaveLength(seed.length + 1); // half the decision is durable
+
+    const restarted = fakePorts(crashed.log);
+    const restartedHost = hostWith(restarted.ports);
+    await restartedHost.restorePartition(P);
+    const afterRestore = restartedHost.state(P);
+    const reEmitted = [...restarted.calls];
+    restarted.calls.length = 0;
+    await restartedHost.handleMessage(input); // redelivery: offset was never committed
+    expect(restartedHost.state(P)).toEqual(cleanHost.state(P));
+    expect(restarted.calls).toEqual(clean.calls);
+
+    // The log now holds the partial group AND the full re-decided one; a fresh restore folds only the latter.
+    const again = hostWith(fakePorts(crashed.log).ports);
+    await again.restorePartition(P);
+    expect(again.state(P)).toEqual(cleanHost.state(P));
+    return { afterRestore, reEmitted, cleanCalls: clean.calls };
+  }
+
+  it('(i) CheckoutStarted durable, PaymentRequested not: the order does not exist after restore, redelivery recreates it', async () => {
+    const m = cmdMsg(start);
+    const { afterRestore, reEmitted, cleanCalls } = await compare([], m);
+    expect(afterRestore).toEqual({}); // not PENDING_PAYMENT@attempt 0 (stuck forever)
+    expect(reEmitted).toEqual([]);
+    expect(cleanCalls.map((c) => c[0])).toEqual(['append', 'charge', 'timeout']);
+  });
+
+  it('(ii) late success: PaymentSucceeded durable, RefundRequested(LATE_PAYMENT) not: never PAID/Confirm, refunds LATE_PAYMENT', async () => {
+    const ref = { orderId: 'o1', performanceId: 'perf' };
+    const seed = decisions(
+      started,
+      [{ type: 'PaymentRequested', ...ref, attempt: 2 }],
+      [{ type: 'PaymentRequested', ...ref, attempt: 3 }],
+      [{ type: 'PaymentUnknown', ...ref }, { type: 'RefundRequested', ...ref, reason: 'PAYMENT_UNKNOWN' }],
+    );
+    const m = cmdMsg({ type: 'PaymentResult', ...ref, outcome: 'SUCCEEDED' });
+    const { afterRestore, reEmitted, cleanCalls } = await compare(seed, m);
+    expect(afterRestore?.['o1']).toMatchObject({ status: 'REFUNDING', refundReason: 'PAYMENT_UNKNOWN', chargeObserved: false });
+    expect(reEmitted.map((c) => [c[0], c[1]])).toEqual([['refund', { ...ref, reason: 'PAYMENT_UNKNOWN' }]]);
+    expect(cleanCalls.map((c) => [c[0], c[0] === 'append' ? c[2] : c[1]])).toEqual([
+      ['append', [{ type: 'PaymentSucceeded', ...ref }, { type: 'RefundRequested', ...ref, reason: 'LATE_PAYMENT' }]],
+      ['refund', { ...ref, reason: 'LATE_PAYMENT' }],
+    ]);
+  });
+
+  it('a partial group for performance X followed by complete groups for Y: only Y is folded', async () => {
+    const x = { type: 'CheckoutStarted' as const, orderId: 'ox', performanceId: 'X', holdId: 'hx', paymentToken: 't', amountCents: 1 };
+    const y: SagaEvent[] = [
+      { type: 'CheckoutStarted', orderId: 'oy', performanceId: 'Y', holdId: 'hy', paymentToken: 't', amountCents: 1 },
+      { type: 'PaymentRequested', orderId: 'oy', performanceId: 'Y', attempt: 1 },
+    ];
+    const log: Logged[] = [{ event: x, decisionId: 'dx', index: 0, total: 2 }, ...decisions(y).map((f) => ({ ...f, decisionId: 'dy' }))];
+    const host = hostWith(fakePorts(log).ports);
+    await host.restorePartition(P);
+    expect(Object.keys(host.state(P) ?? {})).toEqual(['oy']);
+  });
+
+  it('drops an orphan fact (e.g. a retried duplicate of a completed group tail)', async () => {
+    const log = decisions(started);
+    const tail = log[1];
+    if (!tail) throw new Error('fixture');
+    const host = hostWith(fakePorts([...log, tail]).ports);
+    await host.restorePartition(P);
+    expect(host.state(P)?.['o1']).toMatchObject({ status: 'PENDING_PAYMENT', attempt: 1 });
   });
 });
 

@@ -14,10 +14,10 @@ Hold-lifecycle timers + notifications (stateless) AND the checkout saga host (st
 - Mock PSP (`app/psp/`) + `q.payment.timeout` report back ONLY via saga-commands.v1 (the partition owner decides).
 
 ## Failure policy (saga)
-Facts before effects. An effect failing after its append THROWS -> consumer exits uncommitted -> restart replays
-saga.v1 and re-emits owed effects (all idempotent downstream). `SagaCodecError` and an undecodable saga.v1 fact
-are fatal, never skipped. Duplicate inputs are no-ops via `decide` (no extra dedupe layer).
-
+Facts before effects; an effect failing after its append THROWS -> exit uncommitted -> restart re-emits owed effects
+(idempotent downstream). One decision = one fact GROUP (headers `x-saga-group-index/total`, causationId = input):
+restore folds only complete groups, so a crash mid-append is re-decided cleanly. No producer fencing (no Kafka txns:
+Compose broker can't). `SagaCodecError`/undecodable facts are fatal; duplicate inputs no-op via `decide`.
 Boundaries: never reads/writes seat state; writes commands.v1, saga.v1, saga-commands.v1, RabbitMQ; brokers only via `@seatlock/messaging`.
 
 ## Env
@@ -26,5 +26,4 @@ Test-only: `WORK_QUEUE_PREFIX`, `WORKFLOW_EVENTS_TOPIC`, `WORKFLOW_GROUP_PURPOSE
 `WORKFLOW_SAGA_TOPIC`, `WORKFLOW_SAGA_COMMANDS_TOPIC` (tests create them, 6 partitions; never use the shared saga topics).
 
 ## Gotchas
-- Resetting group `...holds` re-sends notifications; a fresh saga group re-reads inputs from earliest and re-emits owed effects for every order in its saga topic.
-- `/health` `timersArmed` is process-local. webpack needs the `@confluentinc/kafka-javascript` external.
+- Resetting `...holds` re-sends notifications; a fresh saga group re-reads inputs from earliest and re-emits owed effects. `/health` `timersArmed` is process-local. webpack needs the `@confluentinc/kafka-javascript` external.

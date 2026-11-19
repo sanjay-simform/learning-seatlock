@@ -17,11 +17,30 @@ import {
   replayPartitionToEnd,
   unpackEnvelope,
   type KafkaProducer,
+  type Message,
   type topology,
   type WorkQueue,
 } from '@seatlock/messaging';
 import { encodeCommand, keyForCommand } from '@seatlock/seat-map-codec';
 import type { SagaPorts } from './saga-host.js';
+
+// Decision-group position of a saga.v1 fact (see saga-host.ts header). Kafka headers, so the
+// envelope and checkout-codec stay unchanged.
+export const GROUP_INDEX_HEADER = 'x-saga-group-index';
+export const GROUP_TOTAL_HEADER = 'x-saga-group-total';
+
+/** Reads a non-negative integer header; throws if absent/malformed (a fact without its group
+ *  position cannot be folded safely). */
+function intHeader(message: Message, name: string): number {
+  const entry = message.headers?.find((h) => name in h);
+  const raw = entry?.[name];
+  const text = raw === undefined ? undefined : raw.toString();
+  const n = Number(text);
+  if (text === undefined || text === '' || !Number.isInteger(n) || n < 0) {
+    throw new Error(`saga fact at offset ${message.offset}: header ${name} missing or invalid (${String(text)})`);
+  }
+  return n;
+}
 
 export interface SagaPortDeps {
   readonly brokers: string;
@@ -34,7 +53,7 @@ export interface SagaPortDeps {
 
 export function createSagaPorts({ brokers, sagaTopic, producer, queue, queues }: SagaPortDeps): SagaPorts {
   return {
-    async replaySagaLog(partition, onEvent) {
+    async replaySagaLog(partition, onFact) {
       // replayPartitionToEnd logs-and-skips a throwing handler; a dropped saga fact strands money
       // (checkout-codec CLAUDE.md), so remember the first failure and fail the restore instead.
       let failure: unknown;
@@ -48,7 +67,17 @@ export function createSagaPorts({ brokers, sagaTopic, producer, queue, queues }:
           try {
             const envelope = unpackEnvelope(message.value);
             const event = decodeSagaEvent(envelope);
-            if (event) onEvent(event, { correlationId: envelope.correlationId, causationId: envelope.eventId });
+            if (!event) return; // unknown fact type: forward compat (checkout-codec policy)
+            const index = intHeader(message, GROUP_INDEX_HEADER);
+            const total = intHeader(message, GROUP_TOTAL_HEADER);
+            if (total < 1 || index >= total) throw new Error(`saga fact at offset ${message.offset}: index ${index} / total ${total}`);
+            onFact({
+              event,
+              meta: { correlationId: envelope.correlationId, causationId: envelope.eventId },
+              decisionId: envelope.causationId,
+              index,
+              total,
+            });
           } catch (err) {
             failure = err;
           }
@@ -59,8 +88,10 @@ export function createSagaPorts({ brokers, sagaTopic, producer, queue, queues }:
       }
     },
     async appendSagaEvents(partition, events, meta) {
-      for (const event of events) {
-        await producer.send(sagaTopic, keyForSagaEvent(event), encodeSagaEvent(event, meta), partition);
+      for (const [index, event] of events.entries()) {
+        const packed = encodeSagaEvent(event, meta);
+        const headers = { ...packed.headers, [GROUP_INDEX_HEADER]: String(index), [GROUP_TOTAL_HEADER]: String(events.length) };
+        await producer.send(sagaTopic, keyForSagaEvent(event), { ...packed, headers }, partition);
       }
     },
     publishCharge: (task, meta) => queue.publish(queues.paymentCharge.routingKey, encodeChargeTask(task, meta)),

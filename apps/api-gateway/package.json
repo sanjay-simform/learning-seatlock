@@ -81,6 +81,7 @@
     "@nestjs/microservices": "11.2.3",
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/swagger": "11.4.7",
+    "@seatlock/checkout-codec": "workspace:*",
     "@seatlock/domain": "workspace:*",
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
@@ -93,6 +94,7 @@
     "tslib": "^2.3.0"
   },
   "devDependencies": {
+    "@seatlock/contracts": "workspace:*",
     "@nestjs/testing": "^11.0.0"
   }
 }

@@ -28,11 +28,11 @@ export interface HoldResult {
   readonly holdId: string;
 }
 
-export async function holdSeats(performanceId: string, seatIds: string[], holdId: string): Promise<HoldResult> {
+export async function holdSeats(performanceId: string, seatIds: string[]): Promise<HoldResult> {
   const res = await fetch(`${API_URL}/performances/${performanceId}/holds`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ seatIds, holdId }),
+    body: JSON.stringify({ seatIds }),
   });
   if (!res.ok) throw new Error(`holdSeats failed: ${res.status}`);
   return res.json();

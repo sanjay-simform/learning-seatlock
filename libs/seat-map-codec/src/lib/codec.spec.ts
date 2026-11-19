@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Command, DomainEvent } from '@seatlock/domain';
 import { unpackEnvelope } from '@seatlock/messaging';
-import { decodeCommand, encodeCommand } from './commands.js';
+import { decodeCommand, encodeCommand, idempotencyKeyForHoldSeats } from './commands.js';
 import { decodeEvent, encodeEvent } from './events.js';
 
 const meta = { correlationId: 'corr-1', causationId: 'cause-1' };
@@ -112,6 +112,13 @@ describe('unknown wire types', () => {
     );
     // an event envelope handed to the command decoder — must not throw
     expect(decodeCommand(envelope)).toBeUndefined();
+  });
+
+  it('HoldSeats carries an explicit idempotencyKey, else holdId', () => {
+    const base = { type: 'HoldSeats', performanceId: 'p', seatIds: ['A-1'], holdId: 'h', requestedAtMs: 5 } as const;
+    const key = (c: Command) => idempotencyKeyForHoldSeats(unpackEnvelope(encodeCommand(c, meta).bytes));
+    expect(key({ ...base, idempotencyKey: 'k' })).toBe('k');
+    expect(key(base)).toBe('h');
   });
 
   it('round-trips HoldSeats with ttl and ExpireHold', () => {

@@ -1,8 +1,10 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
+import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { newId, runWithCorrelation } from '@seatlock/logging';
 import { CommandProducerService } from './command-producer.service.js';
+import { mintHold } from './hold-id.js';
 import { HoldSeatsDto } from './hold-seats.dto.js';
+import { ParseSafeIdPipe } from './safe-id.pipe.js';
 import { SeatmapQueryService } from './seatmap-query.service.js';
 
 // Upper bound: one day keeps the expiry timer well inside the delayed-message
@@ -31,7 +33,7 @@ export class SeatsController {
   @Get(':id/seatmap')
   @ApiOperation({ summary: 'Current seat map for a performance (read model, may lag the log slightly)' })
   @ApiParam({ name: 'id' })
-  async getSeatMap(@Param('id') performanceId: string) {
+  async getSeatMap(@Param('id', new ParseSafeIdPipe()) performanceId: string) {
     return { performanceId, seats: await this.seatmap.getSeatMap(performanceId) };
   }
 
@@ -42,8 +44,17 @@ export class SeatsController {
       'the realtime-gateway WebSocket, not in this response -- see .claude/rules/architecture.md.',
   })
   @ApiParam({ name: 'id' })
+  @ApiHeader({ name: 'Idempotency-Key', required: false, description: 'Retry key (<=200 chars): same key -> same holdId, duplicate dropped' })
   @ApiResponse({ status: 202, description: 'Command accepted for processing; outcome via WebSocket' })
-  async holdSeats(@Param('id') performanceId: string, @Body() body: HoldSeatsDto) {
+  async holdSeats(
+    @Param('id', new ParseSafeIdPipe()) performanceId: string,
+    @Body() body: HoldSeatsDto,
+    @Headers('idempotency-key') idempotencyHeader?: string,
+  ) {
+    if (idempotencyHeader !== undefined && (idempotencyHeader.length === 0 || idempotencyHeader.length > 200)) {
+      throw new BadRequestException('Idempotency-Key must be 1..200 chars');
+    }
+    const { holdId, idempotencyKey } = mintHold(performanceId, idempotencyHeader);
     const correlationId = newId();
 
     await runWithCorrelation({ correlationId, causationId: correlationId }, async () => {
@@ -52,7 +63,8 @@ export class SeatsController {
           type: 'HoldSeats',
           performanceId,
           seatIds: body.seatIds,
-          holdId: body.holdId,
+          holdId,
+          idempotencyKey,
           requestedAtMs: Date.now(),
           ttlSeconds: HOLD_TTL_SECONDS,
         },
@@ -60,6 +72,6 @@ export class SeatsController {
       );
     });
 
-    return { accepted: true, correlationId, holdId: body.holdId };
+    return { accepted: true, correlationId, holdId };
   }
 }

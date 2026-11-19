@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { COMMAND_KAFKA_CLIENT, CommandProducerService } from './command-producer.service.js';
+import { OrderQueryService } from './order-query.service.js';
+import { OrdersController } from './orders.controller.js';
 import { SeatmapQueryService } from './seatmap-query.service.js';
 import { SeatsController } from './seats.controller.js';
 
@@ -22,7 +24,7 @@ import { SeatsController } from './seats.controller.js';
       },
     ]),
   ],
-  controllers: [SeatsController],
-  providers: [CommandProducerService, SeatmapQueryService],
+  controllers: [SeatsController, OrdersController],
+  providers: [CommandProducerService, SeatmapQueryService, OrderQueryService],
 })
 export class AppModule {}

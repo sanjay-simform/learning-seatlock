@@ -31,7 +31,7 @@ export default function PerformancePage() {
   }, [query.data, setSnapshot]);
 
   const holdMutation = useMutation({
-    mutationFn: (seatIds: string[]) => holdSeats(performanceId, seatIds, `web-${Date.now()}`),
+    mutationFn: (seatIds: string[]) => holdSeats(performanceId, seatIds),
     onSuccess: () => setSelected(new Set()),
   });
 

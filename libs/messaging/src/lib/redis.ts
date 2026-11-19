@@ -12,3 +12,9 @@ export function createRedisClient(url = process.env['REDIS_URL'] ?? 'redis://loc
 export function seatMapRedisKey(performanceId: string): string {
   return `seatmap:${performanceId}`;
 }
+
+/** Redis key for an order's status (a Hash: status, performanceId, holdId, updatedAtMs).
+ *  Written by the projector, read by api-gateway. */
+export function orderRedisKey(orderId: string): string {
+  return `order:${orderId}`;
+}

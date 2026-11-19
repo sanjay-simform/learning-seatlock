@@ -40,7 +40,7 @@ export function encodeCommand(command: Command, meta: EnvelopeMeta): PackedEnvel
           performanceId: command.performanceId,
           seatIds: [...command.seatIds],
           holdId: command.holdId,
-          idempotencyKey: command.holdId,
+          idempotencyKey: command.idempotencyKey ?? command.holdId,
           requestedAtMs: BigInt(command.requestedAtMs),
           ttlSeconds: command.ttlSeconds ?? 0,
         }),

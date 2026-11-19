@@ -7,8 +7,9 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { COMMANDS_TOPIC, DEV_PARTITION_COUNT, partitionForKey, type EnvelopeMeta } from '@seatlock/messaging';
+import { COMMANDS_TOPIC, SAGA_COMMANDS_TOPIC, DEV_PARTITION_COUNT, partitionForKey, type EnvelopeMeta } from '@seatlock/messaging';
 import { encodeCommand, keyForCommand } from '@seatlock/seat-map-codec';
+import { encodeSagaCommand, keyForSagaCommand, type SagaCommand } from '@seatlock/checkout-codec';
 import type { Command } from '@seatlock/domain';
 
 export const COMMAND_KAFKA_CLIENT = 'COMMAND_KAFKA_CLIENT';
@@ -36,6 +37,20 @@ export class CommandProducerService implements OnModuleInit {
         value: Buffer.from(packed.bytes),
         headers: packed.headers,
         partition,
+      }),
+    );
+  }
+
+  /** Saga input (StartCheckout) to seatlock.saga-commands.v1, same explicit-partition rule as send(). */
+  async sendSagaCommand(input: SagaCommand, meta: EnvelopeMeta): Promise<void> {
+    const packed = encodeSagaCommand(input, meta);
+    const key = keyForSagaCommand(input);
+    await firstValueFrom(
+      this.client.emit(SAGA_COMMANDS_TOPIC, {
+        key,
+        value: Buffer.from(packed.bytes),
+        headers: packed.headers,
+        partition: partitionForKey(key, DEV_PARTITION_COUNT),
       }),
     );
   }

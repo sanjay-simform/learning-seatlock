@@ -165,10 +165,10 @@ Findings (review or running; none by typecheck):
 7. `REFUND_STUCK` ignored a matching successful refund after DLQ requeue (money refunded, read model still stuck). Fixed in the domain: a matching `SUCCEEDED` refund resolves `REFUND_STUCK` -> `REFUNDED`; `REFUND_STUCK` stays terminal only for the `StartCheckout` gate.
 8. Two spawning specs in one vitest project ran concurrently on fixed ports (`fileParallelism: false` now). `workflow/test/` was not typechecked (`tsconfig.spec.json` now).
 9. Refund dead-letter -> `RefundGaveUp` failed silently if the hook threw; the `onDeadLetter` hook is retried 3x.
+10. Final review (a reproduction found it): a stuck `PAYMENT_UNKNOWN` refund whose requeued delivery answered `NOT_CHARGED` stayed `REFUND_STUCK`, so a charge landing afterwards was swallowed — charged, nothing owed. Fixed in the domain: that `NOT_CHARGED` concludes `OrderFailed(NOT_CHARGED)` from `REFUND_STUCK` too, and the late `SUCCEEDED` then refunds as `LATE_PAYMENT`.
 
 OPEN, parked (not fixed):
 - No producer fencing on `saga.v1` (Kafka transactions blocked by the Compose listener; fix = inter-broker listener + `transactional.id`). A zombie owner (e.g. evicted after `max.poll.interval.ms` 300s mid-handler) can still append; restore discards interleaved broken groups but two writers can still both decide. Same class as seat-writer.
-- A stuck `PAYMENT_UNKNOWN` refund whose requeued delivery returns `NOT_CHARGED` stays `REFUND_STUCK` (arguably `FAILED`).
 - Saga restore replays `saga.v1` from 0 with no snapshots; a revoke waits for the restore, so it must stay well under the ~300s rebalance timeout.
 - `serving` in `PartitionedCommandConsumer` is one global flag, not per partition (stale-batch gap judged practically unreachable).
 - An unknown future saga fact type is skipped before the decision-group header check (downgrade hazard).

@@ -236,8 +236,9 @@ describe('checkout saga — duplicates and late inputs', () => {
     const stuckRun: SagaEvent[] = [...unknownRun, { type: 'RefundStuck', ...ref }];
     for (const given of [refundedRun, stuckRun, notChargedRun, declinedRun]) {
       // A matching successful refund resolves a STUCK refund (see 'refund stuck'); a no-op everywhere else.
+      // ...and a matching NOT_CHARGED concludes a stuck unknown-outcome refund (see 'refund stuck').
       if (given !== stuckRun) expect(spec.given(given).when(refundOk)).toEqual([]);
-      expect(spec.given(given).when(refundNotCharged)).toEqual([]);
+      if (given !== stuckRun) expect(spec.given(given).when(refundNotCharged)).toEqual([]);
       expect(spec.given(given).when(payDeclined)).toEqual([]);
       expect(spec.given(given).when(timeout(3))).toEqual([]);
       expect(spec.given(given).when({ type: 'RefundGaveUp', orderId: 'o1' })).toEqual([]);
@@ -280,8 +281,31 @@ describe('checkout saga — refund stuck', () => {
 
   it('stuck: wrong-reason success or NOT_CHARGED is a no-op; duplicate after REFUNDED is a no-op', () => {
     expect(spec.given(stuckRun).when(refundOkFor('HOLD_LOST'))).toEqual([]);
-    expect(spec.given(stuckRun).when(refundNotCharged)).toEqual([]);
+    expect(spec.given(stuckRun).when(notChargedFor('HOLD_LOST'))).toEqual([]);
     expect(spec.given([...stuckRun, refunded]).when(refundOk)).toEqual([]);
+  });
+
+  it('stuck unknown-outcome refund + matching NOT_CHARGED (requeued refund) -> OrderFailed', () => {
+    expect(spec.given(stuckRun).when(refundNotCharged)).toEqual([failed('NOT_CHARGED')]);
+    expect(statusAfter([...stuckRun, failed('NOT_CHARGED')])).toBe('FAILED');
+  });
+
+  it('stuck -> NOT_CHARGED -> late SUCCEEDED refunds as LATE_PAYMENT (no leaked charge)', () => {
+    const { state, log } = run([refundNotCharged, paySucceeded], stuckRun);
+    expect(log).toEqual([...stuckRun, failed('NOT_CHARGED'), succeeded, refundRequested('LATE_PAYMENT')]);
+    expect(state['o1']?.status).toBe('REFUNDING');
+    expect(pendingEffects(state)).toEqual([{ type: 'Refund', ...ref, reason: 'LATE_PAYMENT' }]);
+  });
+
+  it('stuck with an observed charge: NOT_CHARGED never concludes it', () => {
+    const lateStuck: SagaEvent[] = [
+      ...notChargedRun,
+      succeeded,
+      refundRequested('LATE_PAYMENT'),
+      { type: 'RefundStuck', ...ref },
+    ];
+    expect(spec.given(lateStuck).when(notChargedFor('LATE_PAYMENT'))).toEqual([]);
+    expect(statusAfter(lateStuck)).toBe('REFUND_STUCK');
   });
 
   it('stuck: PerformanceCancelled / HoldConfirmRejected are no-ops', () => {

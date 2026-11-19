@@ -96,9 +96,11 @@ export function decide(state: SagaState, input: SagaInput): readonly SagaEvent[]
       if (input.outcome === 'SUCCEEDED' && (order.status === 'REFUNDING' || order.status === 'REFUND_STUCK')) {
         return [{ type: 'OrderRefunded', ...ref }];
       }
-      if (order.status !== 'REFUNDING') return [];
-      // NOT_CHARGED never concludes an order we saw charged: it stays REFUNDING (refund re-emitted
-      // on restore) rather than leak the money. Only an unobserved charge (PAYMENT_UNKNOWN) fails.
+      if (order.status !== 'REFUNDING' && order.status !== 'REFUND_STUCK') return [];
+      // NOT_CHARGED never concludes an order we saw charged: it stays REFUNDING/REFUND_STUCK
+      // rather than leak the money. Only an unobserved charge (PAYMENT_UNKNOWN) fails — from
+      // REFUND_STUCK too (requeued refund), so a charge landing later hits the FAILED late-success
+      // branch and is refunded instead of being swallowed by REFUND_STUCK.
       if (order.chargeObserved) return [];
       return [{ type: 'OrderFailed', ...ref, reason: 'NOT_CHARGED' }];
     }

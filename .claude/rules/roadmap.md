@@ -177,6 +177,8 @@ OPEN, parked (not fixed):
 - Web has no checkout UI; cancel has no admin auth; no HTTP-level test of `ValidationPipe` wiring.
 - Client-chosen `amountCents` is never checked against a price (no price catalog yet, only `priceTierId`).
 - `paymentToken` is stored in `saga.v1` (`CheckoutStarted`): fine for mock tokens; a real PSP needs a token reference instead.
+- A charge landing after the refund answered `NOT_CHARGED`, whose `PaymentResult` is never delivered, leaves the order FAILED with the money taken. Unfixable inside the saga (no input reveals the charge); needs PSP-side reconciliation / a status query. The mock cannot produce it (`tok_lost` charges before the timeouts).
+- A stuck-refund resume reuses the `PAYMENT_UNKNOWN` refundId. A real PSP caching responses by idempotency key could replay an earlier `NOT_CHARGED`, leaving the order REFUNDING until restart (the mock never caches `NOT_CHARGED`). Before a real PSP: emit `RefundRequested(LATE_PAYMENT)` (fresh refundId) from the stuck branch, or key refunds per attempt.
 - Phase 4's (A), (D), restore-rejection, `ensureTopics`, `EventConsumer.stop()` and the Phase 2 k6 proof are unchanged.
 
 ## Results log

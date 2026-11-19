@@ -8,6 +8,8 @@ export default defineConfig(() => ({
     watch: false,
     globals: true,
     environment: 'node',
+    // expiry + saga e2e specs both spawn workflow/seat-writer on fixed ports: never run files concurrently.
+    fileParallelism: false,
     include: ['{src,test}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
     reporters: ['default'],
     coverage: {

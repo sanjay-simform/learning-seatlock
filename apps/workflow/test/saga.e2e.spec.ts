@@ -30,6 +30,7 @@ import {
 } from '@seatlock/messaging';
 import { encodeCommand, keyForCommand } from '@seatlock/seat-map-codec';
 import { decodeSagaEvent, encodeSagaCommand, keyForSagaCommand, type SagaCommand } from '@seatlock/checkout-codec';
+import type { PspSnapshot } from '../src/app/psp/mock-psp.js';
 import { RUN_ID, brokers, health, killGroup, spawnService, waitFor } from './test-helpers.js';
 
 const PROJECTOR_PORT = 3002;
@@ -62,12 +63,6 @@ const SHORT_TTL = 3;
 const LONG_TTL = 600;
 const STATE_TIMEOUT = 60_000;
 
-interface PspView {
-  readonly charged: boolean;
-  readonly refunded: boolean;
-  readonly chargeCount: number;
-  readonly refundCount: number;
-}
 
 describe('checkout saga end to end', () => {
   let writer: ChildProcess | undefined;
@@ -102,10 +97,10 @@ describe('checkout saga end to end', () => {
     (await redis.hget(seatMapRedisKey(performanceId), `${seat}.status`)) ?? undefined;
   const orderStatus = async (orderId: string) => (await redis.hget(orderRedisKey(orderId), 'status')) ?? undefined;
 
-  async function psp(orderId: string): Promise<PspView> {
+  async function psp(orderId: string): Promise<PspSnapshot> {
     const res = await fetch(`http://localhost:${WORKFLOW_PORT}/psp/${encodeURIComponent(orderId)}`);
     if (!res.ok) throw new Error(`GET /psp/${orderId} -> ${res.status}`);
-    return (await res.json()) as PspView;
+    return (await res.json()) as PspSnapshot;
   }
 
   function waitSeat(performanceId: string, seat: string, status: string, timeoutMs = STATE_TIMEOUT) {
@@ -140,8 +135,16 @@ describe('checkout saga end to end', () => {
     });
     return out;
   }
-  const confirms = async (performanceId: string, orderId: string) =>
-    (await sagaFacts(performanceId, orderId)).filter((e) => e.type === 'OrderConfirmed').length;
+  const count = (facts: readonly SagaEvent[], type: SagaEvent['type']) => facts.filter((e) => e.type === type).length;
+  const refundReasons = (facts: readonly SagaEvent[]) =>
+    facts.flatMap((e) => (e.type === 'RefundRequested' ? [e.reason] : []));
+
+  /** Facts once every saga input so far has been decided (saga group lag 0 on both input topics). */
+  async function settledFacts(performanceId: string, orderId: string): Promise<SagaEvent[]> {
+    await lagZero(SAGA_GROUP, SAGA_COMMANDS_TOPIC, 30_000);
+    await lagZero(SAGA_GROUP, EVENTS_TOPIC, 30_000);
+    return sagaFacts(performanceId, orderId);
+  }
 
   async function lagZero(groupId: string, topic: string, timeoutMs: number): Promise<void> {
     await waitFor(async () => ((await getConsumerLag({ brokers: brokers(), groupId, topic })).total === 0 ? true : undefined), timeoutMs, `${groupId} lag 0 on ${topic}`);
@@ -168,11 +171,14 @@ describe('checkout saga end to end', () => {
     console.info(`[saga e2e] ${name}: ${Date.now() - t}ms`);
   };
 
+  let portsWereFree = false;
+
   beforeAll(async () => {
     // Shared writer group + fixed ports: refuse to run next to a developer's own services.
     for (const port of [PROJECTOR_PORT, WORKFLOW_PORT, WRITER_PORT]) {
       expect(await health(port), `port ${port} already serving -- stop that service`).toBeUndefined();
     }
+    portsWereFree = true;
     // Same partition count as events.v1: the saga consumer co-partitions them (and asserts it).
     await createTopic(brokers(), SAGA_TOPIC, DEV_PARTITION_COUNT);
     await createTopic(brokers(), SAGA_COMMANDS_TOPIC, DEV_PARTITION_COUNT);
@@ -201,24 +207,45 @@ describe('checkout saga end to end', () => {
   }, 600_000);
 
   afterAll(async () => {
-    await killGroup(workflow);
-    await killGroup(projector);
-    await killGroup(writer);
-    await producer.disconnect();
-    redis.disconnect();
-    const cleanup = new WorkQueue({ prefix: PREFIX });
-    await cleanup.connect(ALL_QUEUES);
-    await cleanup.destroyTopologyAndClose();
+    // Best effort: every step runs even if an earlier one fails; failures are reported together.
+    const errors: unknown[] = [];
+    const step = async (fn: () => unknown) => {
+      try {
+        await fn();
+      } catch (err) {
+        errors.push(err);
+      }
+    };
+    await step(() => killGroup(workflow));
+    await step(() => killGroup(projector));
+    await step(() => killGroup(writer));
+    await step(() => producer.disconnect());
+    await step(() => redis.disconnect());
+    await step(async () => {
+      const cleanup = new WorkQueue({ prefix: PREFIX });
+      await cleanup.connect(ALL_QUEUES);
+      await cleanup.destroyTopologyAndClose();
+    });
     if (workflow) {
-      await deleteConsumerGroup(brokers(), consumerGroup('workflow', HOLDS_PURPOSE));
-      await deleteConsumerGroup(brokers(), SAGA_GROUP);
+      await step(() => deleteConsumerGroup(brokers(), consumerGroup('workflow', HOLDS_PURPOSE)));
+      await step(() => deleteConsumerGroup(brokers(), SAGA_GROUP));
     }
-    await deleteTopic(brokers(), SAGA_TOPIC);
-    await deleteTopic(brokers(), SAGA_COMMANDS_TOPIC);
-    for (const port of [PROJECTOR_PORT, WORKFLOW_PORT, WRITER_PORT]) {
-      expect(await health(port), `port ${port} still serving after cleanup`).toBeUndefined();
+    await step(() => deleteTopic(brokers(), SAGA_TOPIC));
+    await step(() => deleteTopic(brokers(), SAGA_COMMANDS_TOPIC));
+    // Only meaningful if the ports were ours: a busy port at start already failed beforeAll.
+    if (portsWereFree) {
+      for (const port of [PROJECTOR_PORT, WORKFLOW_PORT, WRITER_PORT]) {
+        await step(async () => {
+          if ((await health(port)) !== undefined) throw new Error(`port ${port} still serving after cleanup`);
+        });
+      }
     }
+    if (errors.length > 0) throw new AggregateError(errors, `saga e2e cleanup: ${errors.length} step(s) failed`);
   }, 120_000);
+
+  // "Exactly once" is proven on the saga's own facts (run-scoped saga.v1, read after the saga group
+  // has decided every input). The mock PSP's *Count fields count executed charges/refunds (idempotent
+  // by paymentId => <= 1); *Requests count deliveries. Its ledger is per process.
 
   it('tok_ok -> CONFIRMED, seat SOLD, one charge', async () => {
     const performanceId = `${RUN_ID}-ok`;
@@ -227,6 +254,10 @@ describe('checkout saga end to end', () => {
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_ok', ttlSeconds: LONG_TTL });
     await waitOrder(orderId, 'CONFIRMED');
     await waitSeat(performanceId, seatId(1), 'SOLD');
+    const facts = await settledFacts(performanceId, orderId);
+    expect(count(facts, 'PaymentSucceeded')).toBe(1);
+    expect(count(facts, 'OrderConfirmed')).toBe(1);
+    expect(refundReasons(facts)).toEqual([]);
     expect(await psp(orderId)).toMatchObject({ charged: true, chargeCount: 1, refundCount: 0 });
   }, 120_000);
 
@@ -238,6 +269,10 @@ describe('checkout saga end to end', () => {
     await waitOrder(orderId, 'PAYMENT_FAILED');
     expect(await seatStatus(performanceId, seatId(1))).toBe('HELD'); // a decline never releases the hold itself
     await waitSeat(performanceId, seatId(1), 'AVAILABLE');
+    const facts = await settledFacts(performanceId, orderId);
+    expect(count(facts, 'PaymentFailed')).toBe(1);
+    expect(count(facts, 'PaymentSucceeded')).toBe(0);
+    expect(refundReasons(facts)).toEqual([]);
     expect(await psp(orderId)).toMatchObject({ charged: false, chargeCount: 0 });
     expect(await orderStatus(orderId)).toBe('PAYMENT_FAILED');
   }, 120_000);
@@ -249,7 +284,12 @@ describe('checkout saga end to end', () => {
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_flaky', ttlSeconds: LONG_TTL });
     await waitOrder(orderId, 'CONFIRMED');
     await waitSeat(performanceId, seatId(1), 'SOLD');
-    expect(await psp(orderId)).toMatchObject({ chargeCount: 1, refundCount: 0 });
+    const facts = await settledFacts(performanceId, orderId);
+    expect(count(facts, 'PaymentSucceeded')).toBe(1);
+    expect(count(facts, 'OrderConfirmed')).toBe(1);
+    const view = await psp(orderId);
+    expect(view.chargeRequests).toBeGreaterThanOrEqual(3); // two 503s, then the success
+    expect(view).toMatchObject({ chargeCount: 1, refundCount: 0 });
   }, 120_000);
 
   it('tok_timeout -> 3 timeouts, refund finds nothing -> FAILED, never charged', async () => {
@@ -258,10 +298,13 @@ describe('checkout saga end to end', () => {
     await seed(performanceId, 1);
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_timeout', ttlSeconds: LONG_TTL });
     await waitOrder(orderId, 'FAILED');
-    expect(await psp(orderId)).toMatchObject({ charged: false, chargeCount: 0, refundCount: 0 });
-    const facts = await sagaFacts(performanceId, orderId);
-    expect(facts.filter((e) => e.type === 'PaymentRequested').map((e) => 'attempt' in e && e.attempt)).toEqual([1, 2, 3]);
-    expect(facts.some((e) => e.type === 'PaymentUnknown')).toBe(true);
+    const facts = await settledFacts(performanceId, orderId);
+    expect(facts.flatMap((e) => (e.type === 'PaymentRequested' ? [e.attempt] : []))).toEqual([1, 2, 3]);
+    expect(count(facts, 'PaymentUnknown')).toBe(1);
+    expect(refundReasons(facts)).toEqual(['PAYMENT_UNKNOWN']);
+    expect(count(facts, 'PaymentSucceeded')).toBe(0);
+    expect(count(facts, 'OrderRefunded')).toBe(0);
+    expect(await psp(orderId)).toMatchObject({ charged: false, chargeRequests: 3, chargeCount: 0, refundCount: 0 });
     expect(await seatStatus(performanceId, seatId(1))).not.toBe('SOLD');
   }, 120_000);
 
@@ -271,9 +314,11 @@ describe('checkout saga end to end', () => {
     await seed(performanceId, 1);
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_lost', ttlSeconds: LONG_TTL });
     await waitOrder(orderId, 'REFUNDED');
+    const facts = await settledFacts(performanceId, orderId);
+    expect(refundReasons(facts)).toEqual(['PAYMENT_UNKNOWN']);
+    expect(count(facts, 'OrderRefunded')).toBe(1);
+    expect(count(facts, 'OrderConfirmed')).toBe(0);
     expect(await psp(orderId)).toMatchObject({ charged: true, refunded: true, chargeCount: 1, refundCount: 1 });
-    const refunds = (await sagaFacts(performanceId, orderId)).filter((e) => e.type === 'RefundRequested');
-    expect(refunds.map((e) => 'reason' in e && e.reason)).toEqual(['PAYMENT_UNKNOWN']);
     expect(await seatStatus(performanceId, seatId(1))).not.toBe('SOLD');
   }, 120_000);
 
@@ -284,11 +329,17 @@ describe('checkout saga end to end', () => {
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_slow', ttlSeconds: SHORT_TTL });
     await waitOrder(orderId, 'REFUNDED');
     await waitSeat(performanceId, seatId(1), 'AVAILABLE'); // hold expired; nothing confirmed it
-    // The slow result may land before or after the 3rd timeout (4s vs 4.5s): either the confirm is
-    // rejected (HOLD_LOST) or the unknown-outcome refund catches the real charge. Both refund once.
-    await lagZero(SAGA_GROUP, SAGA_COMMANDS_TOPIC, 30_000);
+    const facts = await settledFacts(performanceId, orderId);
+    // The slow result (4s) races the 3rd payment timeout (4.5s). Result first: the confirm is rejected
+    // -> exactly ['HOLD_LOST']. Timeout first: PAYMENT_UNKNOWN, plus LATE_PAYMENT if the success lands
+    // while that refund is in flight. Either way one OrderRefunded and one refund at the PSP.
+    const reasons = refundReasons(facts);
+    const holdLost = reasons.length === 1 && reasons[0] === 'HOLD_LOST';
+    const timeoutFirst = reasons.length > 0 && reasons.every((r) => r === 'PAYMENT_UNKNOWN' || r === 'LATE_PAYMENT');
+    expect(holdLost || timeoutFirst, `refund reasons ${JSON.stringify(reasons)}`).toBe(true);
+    expect(count(facts, 'OrderRefunded')).toBe(1);
+    expect(count(facts, 'OrderConfirmed')).toBe(0);
     expect(await psp(orderId)).toMatchObject({ chargeCount: 1, refundCount: 1 });
-    expect(await confirms(performanceId, orderId)).toBe(0);
     expect(await orderStatus(orderId)).toBe('REFUNDED');
   }, 120_000);
 
@@ -299,31 +350,32 @@ describe('checkout saga end to end', () => {
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_dup', ttlSeconds: LONG_TTL });
     await waitOrder(orderId, 'CONFIRMED');
     await waitSeat(performanceId, seatId(1), 'SOLD');
-    await lagZero(SAGA_GROUP, SAGA_COMMANDS_TOPIC, 30_000); // both results decided
-    await lagZero(SAGA_GROUP, EVENTS_TOPIC, 30_000); // ...and every ReservationConfirmed
-    expect(await confirms(performanceId, orderId)).toBe(1);
+    const facts = await settledFacts(performanceId, orderId); // both results + ReservationConfirmed decided
+    expect(count(facts, 'PaymentSucceeded')).toBe(1);
+    expect(count(facts, 'OrderConfirmed')).toBe(1);
     expect(await psp(orderId)).toMatchObject({ chargeCount: 1, refundCount: 0 });
   }, 120_000);
 
-  it('workflow SIGKILLed mid-payment -> restart -> CONFIRMED, one charge, one OrderConfirmed', async () => {
+  it('workflow SIGKILLed mid-payment -> restart -> CONFIRMED, one PaymentSucceeded, one OrderConfirmed', async () => {
     const performanceId = `${RUN_ID}-restart`;
     const orderId = `${RUN_ID}-o-restart`;
     await seed(performanceId, 1);
     await checkout({ performanceId, seat: seatId(1), orderId, token: 'tok_flaky', ttlSeconds: LONG_TTL });
+    // Kill as soon as the order exists; the kill may land before or after the charge -- the
+    // assertions below hold either way.
     await waitOrder(orderId, 'PENDING_PAYMENT', 30_000);
-    // tok_flaky's first two deliveries throw: the kill lands before any charge succeeded.
-    expect((await psp(orderId)).chargeCount).toBe(0);
     await killGroup(workflow);
     await waitFor(async () => ((await health(WORKFLOW_PORT)) === undefined ? true : undefined), 30_000, 'workflow down');
-    expect(await orderStatus(orderId)).toBe('PENDING_PAYMENT');
 
     await startWorkflow();
     await waitOrder(orderId, 'CONFIRMED');
     await waitSeat(performanceId, seatId(1), 'SOLD');
-    await lagZero(SAGA_GROUP, SAGA_COMMANDS_TOPIC, 30_000);
-    await lagZero(SAGA_GROUP, EVENTS_TOPIC, 30_000);
-    expect((await psp(orderId)).chargeCount).toBeLessThanOrEqual(1); // the new process's ledger
-    expect(await confirms(performanceId, orderId)).toBe(1);
+    // PSP idempotency across a restart is by paymentId only, and the mock's ledger is per process
+    // (reset by the restart), so the PSP cannot show a double charge here; the saga log can.
+    const facts = await settledFacts(performanceId, orderId);
+    expect(count(facts, 'PaymentSucceeded')).toBe(1);
+    expect(count(facts, 'OrderConfirmed')).toBe(1);
+    expect(refundReasons(facts)).toEqual([]);
   }, 300_000);
 
   it('CancelPerformance refunds every confirmed order and the late-paying pending one, exactly once each', async () => {
@@ -343,9 +395,29 @@ describe('checkout saga end to end', () => {
     await Promise.all(all.map((orderId) => waitOrder(orderId, 'REFUNDED')));
     await Promise.all(Array.from({ length: N + 1 }, (_, i) => waitSeat(performanceId, seatId(i + 1), 'CANCELLED')));
     await lagZero(SAGA_GROUP, SAGA_COMMANDS_TOPIC, 30_000);
-    for (const orderId of all) {
+    await lagZero(SAGA_GROUP, EVENTS_TOPIC, 30_000);
+    for (const orderId of ok) {
+      const facts = await sagaFacts(performanceId, orderId);
+      expect(refundReasons(facts), orderId).toEqual(['PERFORMANCE_CANCELLED']);
+      expect(count(facts, 'OrderConfirmed'), orderId).toBe(1);
+      expect(count(facts, 'OrderRefunded'), orderId).toBe(1);
       expect(await psp(orderId), orderId).toMatchObject({ chargeCount: 1, refundCount: 1 });
     }
+    // The pending one: normally its payment lands after the cancel (no OrderConfirmed; confirm
+    // rejected -> HOLD_LOST, or the timeout path PAYMENT_UNKNOWN/LATE_PAYMENT). If it was slow enough
+    // to confirm before the cancel, it is refunded as PERFORMANCE_CANCELLED. This one assertion is
+    // true for both legitimate paths and for nothing else.
+    const facts = await sagaFacts(performanceId, slow);
+    const reasons = refundReasons(facts);
+    if (count(facts, 'OrderConfirmed') === 1) {
+      expect(reasons).toEqual(['PERFORMANCE_CANCELLED']);
+    } else {
+      expect(count(facts, 'OrderConfirmed')).toBe(0);
+      expect(reasons.length).toBeGreaterThan(0);
+      expect(reasons.every((r) => r === 'HOLD_LOST' || r === 'LATE_PAYMENT' || r === 'PAYMENT_UNKNOWN'), JSON.stringify(reasons)).toBe(true);
+    }
+    expect(count(facts, 'OrderRefunded')).toBe(1);
+    expect(await psp(slow)).toMatchObject({ chargeCount: 1, refundCount: 1 });
   }, 180_000);
 
   it('refund that keeps failing -> REFUND_STUCK + dead letter; requeue (./x dlq requeue path) -> REFUNDED', async () => {
@@ -362,7 +434,7 @@ describe('checkout saga end to end', () => {
     await wq.connect([queues.paymentRefund]);
     try {
       expect(await wq.dlqDepth(queues.paymentRefund)).toBe(1);
-      expect(await psp(orderId)).toMatchObject({ charged: true, refundCount: 0 });
+      expect(await psp(orderId)).toMatchObject({ charged: true, refundRequests: 4, refundCount: 0 });
       // The exact call tools/scripts/src/dlq.ts makes for `./x dlq requeue payment.refund`.
       expect(await wq.requeueDlq(queues.paymentRefund)).toBe(1);
     } finally {
@@ -370,12 +442,16 @@ describe('checkout saga end to end', () => {
     }
     // 5th delivery succeeds at the PSP; that result resolves the stuck refund.
     await waitOrder(orderId, 'REFUNDED', 30_000);
-    expect(await psp(orderId)).toMatchObject({ refunded: true, refundCount: 1 });
+    const facts = await settledFacts(performanceId, orderId);
+    expect(refundReasons(facts)).toEqual(['PERFORMANCE_CANCELLED']);
+    expect(count(facts, 'RefundStuck')).toBe(1);
+    expect(count(facts, 'OrderRefunded')).toBe(1);
+    expect(await psp(orderId)).toMatchObject({ refunded: true, refundRequests: 5, refundCount: 1 });
   }, 180_000);
 
   it('after all scenarios: saga healthy, no leftover dead letters', async () => {
     const saga = (await health(WORKFLOW_PORT))?.['saga'] as { readyPartitions?: number[] } | undefined;
-    expect(saga?.readyPartitions?.length).toBeGreaterThan(0);
+    expect(saga?.readyPartitions).toHaveLength(DEV_PARTITION_COUNT);
     const wq = new WorkQueue({ prefix: PREFIX });
     await wq.connect(ALL_QUEUES);
     try {

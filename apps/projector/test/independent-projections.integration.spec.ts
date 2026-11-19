@@ -18,12 +18,14 @@ import {
   deleteConsumerGroup,
   createRedisClient,
   seatMapRedisKey,
+  orderRedisKey,
   createTopic as createTopicAdmin,
   deleteTopic as deleteTopicAdmin,
 } from '@seatlock/messaging';
 import { createDataSource, seatProjectionRepository, SeatProjectionEntity } from '@seatlock/persistence';
+import { encodeSagaEvent } from '@seatlock/checkout-codec';
 import { encodeEvent, parseSeatMapHash } from '@seatlock/seat-map-codec';
-import type { DomainEvent } from '@seatlock/domain';
+import type { DomainEvent, SagaEvent } from '@seatlock/domain';
 
 // brokers()/testRunId() duplicate apps/seat-writer/test/test-helpers.ts on
 // purpose: Nx tags forbid one app's test importing from another app's test
@@ -39,13 +41,16 @@ function testRunId(): string {
 const PARTITION = 0;
 const HEALTH_URL = 'http://localhost:3002/health';
 const topic = `seatlock.test.projector.${testRunId()}`;
+const sagaTopic = `seatlock.test.projector.saga.${testRunId()}`;
 
-function createTopic(): Promise<void> {
-  return createTopicAdmin(brokers(), topic, 1);
+async function createTopic(): Promise<void> {
+  await createTopicAdmin(brokers(), topic, 1);
+  await createTopicAdmin(brokers(), sagaTopic, 1);
 }
 
-function deleteTopic(): Promise<void> {
-  return deleteTopicAdmin(brokers(), topic);
+async function deleteTopic(): Promise<void> {
+  await deleteTopicAdmin(brokers(), topic);
+  await deleteTopicAdmin(brokers(), sagaTopic);
 }
 
 // Invoke the nx binary directly (not `pnpm nx ...`) -- found by actually
@@ -74,7 +79,7 @@ function spawnProjector(): ChildProcess {
     cwd: REPO_ROOT,
     stdio: 'ignore',
     detached: true,
-    env: childEnv({ KAFKA_BROKERS: brokers(), PROJECTOR_EVENTS_TOPIC: topic }),
+    env: childEnv({ KAFKA_BROKERS: brokers(), PROJECTOR_EVENTS_TOPIC: topic, PROJECTOR_SAGA_TOPIC: sagaTopic }),
   });
 }
 
@@ -108,9 +113,9 @@ async function waitForHealth(): Promise<void> {
 
 // Lag 0 on both groups = every published event was handled AND committed
 // (manual commit-after-success), so a following assertion is not racing the consumer.
-async function drained(groups: readonly string[]): Promise<boolean> {
+async function drained(groups: readonly string[], onTopic: string = topic): Promise<boolean> {
   for (const groupId of groups) {
-    const lag = await getConsumerLag({ brokers: brokers(), groupId, topic });
+    const lag = await getConsumerLag({ brokers: brokers(), groupId, topic: onTopic });
     if (lag.total !== 0) return false;
   }
   return true;
@@ -237,4 +242,94 @@ describe('independent Redis/Postgres projections', () => {
 
     await producer.disconnect();
   }, 60_000);
+
+  it('orders read model and SOLD/CANCELLED seats rebuild from zero, each group independently', async () => {
+    // Runs on the projector the previous test left up (all three groups, run-scoped topics).
+    expect(projector).toBeDefined();
+    if (!projector) return;
+    const repo = seatProjectionRepository(dataSource);
+    const meta = { correlationId: 'c2', causationId: 'c2' };
+    const performanceId = `${testRunId()}-projector-orders`;
+    const orderId = `order-${randomUUID()}`;
+    const holdId = randomUUID();
+    const ref = { orderId, performanceId };
+    const ordersGroup = consumerGroup('projector', 'orders-redis');
+    const redisGroup = consumerGroup('projector', 'seatmap-redis');
+    const postgresGroup = consumerGroup('projector', 'seatmap-postgres');
+
+    const sagaEvents: SagaEvent[] = [
+      { type: 'CheckoutStarted', ...ref, holdId, paymentToken: 'tok', amountCents: 1000 },
+      { type: 'PaymentRequested', ...ref, attempt: 1 },
+      { type: 'PaymentSucceeded', ...ref },
+      { type: 'ConfirmRequested', ...ref, holdId },
+      { type: 'OrderConfirmed', ...ref },
+    ];
+    // Per the Task 2 ruling: ReservationConfirmed / PerformanceCancelled were never projected live.
+    const seatEvents: DomainEvent[] = [
+      {
+        type: 'PerformanceSeeded',
+        performanceId,
+        seats: [
+          { seatId: 'A-1', section: 'orchestra', priceTierId: 'tier-standard' },
+          { seatId: 'A-2', section: 'orchestra', priceTierId: 'tier-standard' },
+        ],
+      },
+      { type: 'SeatsHeld', performanceId, seatIds: ['A-1', 'A-2'], holdId, heldAtMs: Date.now() },
+      { type: 'ReservationConfirmed', performanceId, seatIds: ['A-1'], holdId },
+      { type: 'PerformanceCancelled', performanceId, seatIds: ['A-2'] },
+    ];
+
+    const producer = new KafkaProducer({ 'bootstrap.servers': brokers() });
+    await producer.connect();
+    for (const e of sagaEvents) await producer.send(sagaTopic, performanceId, encodeSagaEvent(e, meta), PARTITION);
+    // Redelivery of the final fact: the hash must not change.
+    const confirmed = encodeSagaEvent(sagaEvents[4] as SagaEvent, meta);
+    await producer.send(sagaTopic, performanceId, confirmed, PARTITION);
+    await producer.send(sagaTopic, performanceId, confirmed, PARTITION);
+    for (const e of seatEvents) await producer.send(topic, performanceId, encodeEvent(e, meta), PARTITION);
+
+    const assertSeats = async () => {
+      const rows = await repo.findByPerformance(performanceId);
+      expect(Object.fromEntries(rows.map((r) => [r.seatId, r.status]))).toEqual({ 'A-1': 'SOLD', 'A-2': 'CANCELLED' });
+      const seats = parseSeatMapHash(await redis.hgetall(seatMapRedisKey(performanceId)));
+      expect({ a1: seats['A-1']?.status, a2: seats['A-2']?.status }).toEqual({ a1: 'SOLD', a2: 'CANCELLED' });
+    };
+    await waitFor(async () => (await drained([ordersGroup], sagaTopic)) && (await drained([redisGroup, postgresGroup])));
+
+    const orderBefore = await redis.hgetall(orderRedisKey(orderId));
+    expect(orderBefore).toMatchObject({ status: 'CONFIRMED', performanceId, holdId });
+    expect(Number(orderBefore['updatedAtMs'])).toBeGreaterThan(0);
+    await assertSeats();
+
+    // (a) Reset ONLY orders-redis: drop its read model + group, rebuild from zero, identical hash;
+    //     the seat-map groups' offsets and Redis hash are untouched.
+    const seatHashBefore = await redis.hgetall(seatMapRedisKey(performanceId));
+    const committed = async (groupId: string) =>
+      (await getConsumerLag({ brokers: brokers(), groupId, topic })).partitions.find((p) => p.partition === PARTITION)?.committedOffset;
+    const seatOffsetsBefore = [await committed(redisGroup), await committed(postgresGroup)];
+    await killGroup(projector, 'SIGKILL');
+    await redis.del(orderRedisKey(orderId));
+    await deleteConsumerGroup(brokers(), ordersGroup);
+    projector = spawnProjector();
+    await waitForHealth();
+    await waitFor(() => drained([ordersGroup], sagaTopic));
+    expect(await redis.hgetall(orderRedisKey(orderId))).toEqual(orderBefore);
+    expect(await redis.hgetall(seatMapRedisKey(performanceId))).toEqual(seatHashBefore);
+    expect([await committed(redisGroup), await committed(postgresGroup)]).toEqual(seatOffsetsBefore);
+
+    // (b) Rebuild both seat-map stores from zero: SOLD / CANCELLED survive (Postgres markSold /
+    //     markCancelled exercised live for the first time).
+    await killGroup(projector, 'SIGKILL');
+    await dataSource.getRepository(SeatProjectionEntity).delete({ performanceId });
+    await redis.del(seatMapRedisKey(performanceId));
+    await deleteConsumerGroup(brokers(), postgresGroup);
+    await deleteConsumerGroup(brokers(), redisGroup);
+    projector = spawnProjector();
+    await waitForHealth();
+    await waitFor(() => drained([redisGroup, postgresGroup]));
+    await assertSeats();
+    expect(await redis.hgetall(orderRedisKey(orderId))).toEqual(orderBefore);
+
+    await producer.disconnect();
+  }, 90_000);
 });

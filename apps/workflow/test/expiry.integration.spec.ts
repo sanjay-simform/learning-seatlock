@@ -34,6 +34,8 @@ const WRITER_PORT = 3004;
 const PREFIX = `t-${RUN_ID}.`;
 const WORKFLOW_PURPOSE = `holds-${RUN_ID}`;
 const WORKFLOW_GROUP = consumerGroup('workflow', WORKFLOW_PURPOSE);
+// workflow also starts the saga consumer: give it a run-scoped group, never the shared one.
+const SAGA_PURPOSE = `saga-${RUN_ID}`;
 const meta = { correlationId: RUN_ID, causationId: RUN_ID };
 
 interface Seen {
@@ -87,6 +89,7 @@ function startWorkflow(): ChildProcess {
     PORT: String(WORKFLOW_PORT),
     WORK_QUEUE_PREFIX: PREFIX,
     WORKFLOW_GROUP_PURPOSE: WORKFLOW_PURPOSE,
+    WORKFLOW_SAGA_GROUP_PURPOSE: SAGA_PURPOSE,
   });
 }
 
@@ -113,9 +116,13 @@ describe('hold expiry end to end', () => {
     await producer.disconnect();
     const { queues } = topology(PREFIX);
     const cleanup = new WorkQueue({ prefix: PREFIX });
-    await cleanup.connect([queues.holdExpire, queues.notifyEmail]);
+    await cleanup.connect([queues.holdExpire, queues.notifyEmail, queues.paymentCharge, queues.paymentRefund, queues.paymentTimeout]);
     await cleanup.destroyTopologyAndClose();
-    if (workflow) await deleteConsumerGroup(brokers(), WORKFLOW_GROUP); // group only exists once workflow ran
+    if (workflow) {
+      // groups only exist once workflow ran
+      await deleteConsumerGroup(brokers(), WORKFLOW_GROUP);
+      await deleteConsumerGroup(brokers(), consumerGroup('workflow', SAGA_PURPOSE));
+    }
     if (readerStarted) await deleteConsumerGroup(brokers(), READER_GROUP);
   }, 60_000);
 

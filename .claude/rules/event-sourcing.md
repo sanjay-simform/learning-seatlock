@@ -95,12 +95,15 @@ keyed by orderId). Hosted by `workflow` (`apps/workflow/src/app/saga/`), a state
   `PerformanceCancelled` refunds PAID/CONFIRMED orders of that performance (`PERFORMANCE_CANCELLED`).
 - Late-payment rule: a `SUCCEEDED` `PaymentResult` after the order concluded "not charged" (FAILED / PAYMENT_FAILED /
   refunding for unknown) emits `PaymentSucceeded` + `RefundRequested(LATE_PAYMENT)` — never leak a charge.
-- A `RefundResult` is tied to its refund by `reason`; a non-matching one is ignored. `NOT_CHARGED` from REFUNDING/REFUND_STUCK -> `OrderFailed` (unless a charge was observed: then it stays REFUNDING).
+- A `RefundResult` is tied to its refund by `reason`; a non-matching one is ignored. `NOT_CHARGED` from REFUNDING/REFUND_STUCK -> `OrderFailed` (unless a charge was observed: then it stays REFUNDING/REFUND_STUCK).
 - `RefundGaveUp` (refund dead-lettered; carries that refund's `reason`, a non-matching one is ignored) -> `RefundStuck` -> status `REFUND_STUCK`. Terminal only for the `StartCheckout`
   gate: a matching `SUCCEEDED` refund (e.g. after `./x dlq requeue payment.refund`) resolves it to `REFUNDED`.
   A matching `NOT_CHARGED` (charge never observed) concludes it `OrderFailed(NOT_CHARGED)` from `REFUND_STUCK` too, so a
   charge landing later hits the late-payment rule and is refunded (fixed in the Phase 5 final review; a reproduction found a
   leaked charge: stuck -> requeue answers `NOT_CHARGED` -> late `SUCCEEDED` was swallowed by `REFUND_STUCK`).
+  A late `SUCCEEDED` on a stuck unknown-outcome refund (charge not yet observed) emits `PaymentSucceeded` +
+  `RefundRequested(<same reason>)`: the order resumes REFUNDING with the charge observed (same refundId, idempotent
+  at the PSP), so a `NOT_CHARGED` arriving afterwards is ignored. Either arrival order ends REFUNDED.
 - Producer has no idempotence and no fencing: `apply` must stay set-not-accumulate so a duplicated fact is harmless.
 
 ## Idempotency

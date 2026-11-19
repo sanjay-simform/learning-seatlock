@@ -97,6 +97,33 @@ describe('MockPsp refund', () => {
     expect(psp.refund(refund('o1'), 5)).toEqual({ outcome: 'SUCCEEDED' });
     expect(psp.snapshot('o1').refundCount).toBe(1);
   });
+  it('requests count every delivery; counts only executions (idempotent)', () => {
+    const psp = new MockPsp(1000);
+    expect(() => psp.charge(charge('o1', 'tok_flaky'), 1)).toThrow();
+    expect(() => psp.charge(charge('o1', 'tok_flaky'), 2)).toThrow();
+    psp.charge(charge('o1', 'tok_flaky'), 3);
+    psp.charge(charge('o1', 'tok_flaky'), 4);
+    psp.refund(refund('o1', 'HOLD_LOST'), 1);
+    psp.refund(refund('o1', 'LATE_PAYMENT'), 1);
+    expect(psp.snapshot('o1')).toEqual({
+      charged: true,
+      refunded: true,
+      chargeRequests: 4,
+      refundRequests: 2,
+      chargeCount: 1,
+      refundCount: 1,
+    });
+  });
+  it('unknown payment: all zero', () => {
+    expect(new MockPsp(1000).snapshot('nope')).toEqual({
+      charged: false,
+      refunded: false,
+      chargeRequests: 0,
+      refundRequests: 0,
+      chargeCount: 0,
+      refundCount: 0,
+    });
+  });
   it('totals sum charges and refunds', () => {
     const psp = new MockPsp(1000);
     psp.charge(charge('o1', 'tok_ok'), 1);

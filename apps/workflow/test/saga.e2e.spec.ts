@@ -41,8 +41,7 @@ const SAGA_PURPOSE = `saga-${RUN_ID}`;
 const SAGA_GROUP = consumerGroup('workflow', SAGA_PURPOSE);
 const SAGA_TOPIC = `seatlock.test.saga.${RUN_ID}`;
 const SAGA_COMMANDS_TOPIC = `seatlock.test.saga-commands.${RUN_ID}`;
-// projector's orders group has no override: it is the shared name, but on this run's private topic.
-const ORDERS_GROUP = consumerGroup('projector', 'orders-redis');
+// projector's orders group has no override: it keeps its shared name, but reads this run's private topic.
 const { queues } = topology(PREFIX);
 const ALL_QUEUES = [queues.holdExpire, queues.notifyEmail, queues.paymentCharge, queues.paymentRefund, queues.paymentTimeout];
 
@@ -349,7 +348,7 @@ describe('checkout saga end to end', () => {
     }
   }, 180_000);
 
-  it('refund that keeps failing -> REFUND_STUCK + dead letter; requeue (./x dlq requeue path) moves the money', async () => {
+  it('refund that keeps failing -> REFUND_STUCK + dead letter; requeue (./x dlq requeue path) -> REFUNDED', async () => {
     const performanceId = `${RUN_ID}-stuck`;
     const orderId = `${RUN_ID}-o-stuck`;
     await seed(performanceId, 1);
@@ -369,14 +368,9 @@ describe('checkout saga end to end', () => {
     } finally {
       await wq.close();
     }
-    // 5th delivery succeeds at the PSP.
-    await waitFor(async () => ((await psp(orderId)).refundCount === 1 ? true : undefined), 30_000, 'refund after requeue');
-    await lagZero(SAGA_GROUP, SAGA_COMMANDS_TOPIC, 30_000);
-    await lagZero(ORDERS_GROUP, SAGA_TOPIC, 30_000);
-    // KNOWN GAP (design, see task-10 report): the plan expects REFUNDED here, but the checkout
-    // machine treats REFUND_STUCK as terminal and ignores the late RefundResult (spec
-    // 'results in a terminal state are no-ops'). The money is refunded; the order says STUCK.
-    expect(await orderStatus(orderId)).toBe('REFUND_STUCK');
+    // 5th delivery succeeds at the PSP; that result resolves the stuck refund.
+    await waitOrder(orderId, 'REFUNDED', 30_000);
+    expect(await psp(orderId)).toMatchObject({ refunded: true, refundCount: 1 });
   }, 180_000);
 
   it('after all scenarios: saga healthy, no leftover dead letters', async () => {

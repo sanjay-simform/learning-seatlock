@@ -14,7 +14,9 @@ export type OrderStatus =
   | 'FAILED';
 
 /** Statuses after which a new StartCheckout for the same hold is allowed. CONFIRMED is NOT
- * here: a performance cancellation can still refund it. */
+ * here: a performance cancellation can still refund it. "Terminal" only for that StartCheckout
+ * gate: REFUND_STUCK can still resolve to REFUNDED via a successful RefundResult for its
+ * refundReason (a requeued dead-lettered refund). */
 export const TERMINAL_ORDER_STATUSES: readonly OrderStatus[] = [
   'PAYMENT_FAILED',
   'REFUNDED',

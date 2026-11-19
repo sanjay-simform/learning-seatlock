@@ -284,6 +284,11 @@ describe('checkout saga — refund stuck', () => {
     expect(spec.given([...stuckRun, refunded]).when(refundOk)).toEqual([]);
   });
 
+  it('stuck: PerformanceCancelled / HoldConfirmRejected are no-ops', () => {
+    expect(spec.given(stuckRun).when(cancelled)).toEqual([]);
+    expect(spec.given(stuckRun).when(holdConfirmRejected)).toEqual([]);
+  });
+
   it('REFUND_STUCK keeps its refund reason and owes nothing on restore', () => {
     expect(fold(stuckRun)['o1']?.refundReason).toBe('PAYMENT_UNKNOWN');
     expect(pendingEffects(fold(stuckRun))).toEqual([]);

@@ -8,7 +8,8 @@ export interface Seat {
   readonly section: string;
   readonly priceTierId: string;
   readonly status: 'AVAILABLE' | 'HELD' | 'SOLD' | 'CANCELLED';
-  readonly holdId: string | null;
+  // No holdId: the server never exposes it (it is the checkout capability). The page only
+  // knows the holdId its own POST /holds returned (HoldResult).
 }
 
 export interface SeatMapResponse {

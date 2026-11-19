@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import type { Seat } from '@/lib/api';
 
-export type SeatDelta = Pick<Seat, 'seatId' | 'status' | 'holdId'> &
+export type SeatDelta = Pick<Seat, 'seatId' | 'status'> &
   Partial<Pick<Seat, 'section' | 'priceTierId'>>;
 
 interface SeatMapStore {
@@ -30,7 +30,6 @@ export const useSeatMapStore = create<SeatMapStore>((set) => ({
         next[delta.seatId] = {
           seatId: delta.seatId,
           status: delta.status,
-          holdId: delta.holdId,
           section: delta.section ?? existing?.section ?? '',
           priceTierId: delta.priceTierId ?? existing?.priceTierId ?? '',
         };

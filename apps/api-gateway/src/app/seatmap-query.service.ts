@@ -3,14 +3,15 @@
 
 import { Injectable } from '@nestjs/common';
 import { createRedisClient, seatMapRedisKey, type Redis } from '@seatlock/messaging';
-import { parseSeatMapHash, type SeatMapRow } from '@seatlock/seat-map-codec';
+import { publicSeatMap, type PublicSeat } from '@seatlock/seat-map-codec';
 
 @Injectable()
 export class SeatmapQueryService {
   private readonly redis: Redis = createRedisClient();
 
-  async getSeatMap(performanceId: string): Promise<SeatMapRow[]> {
+  /** Public view: holdId is stripped (it is the checkout capability, see apps/api-gateway/CLAUDE.md). */
+  async getSeatMap(performanceId: string): Promise<PublicSeat[]> {
     const hash = await this.redis.hgetall(seatMapRedisKey(performanceId));
-    return Object.values(parseSeatMapHash(hash));
+    return publicSeatMap(hash);
   }
 }

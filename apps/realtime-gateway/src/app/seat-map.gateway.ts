@@ -13,13 +13,7 @@ import {
 } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
 import { createRedisClient, seatMapRedisKey } from '@seatlock/messaging';
-import { parseSeatMapHash, type SeatMapRow } from '@seatlock/seat-map-codec';
-
-/** A delta may omit section/priceTierId -- a hold only changes status/holdId,
- *  and the client already has the rest from the snapshot or an earlier seed
- *  delta. Full rows (from a seed) satisfy this shape too. */
-export type SeatMapDelta = Pick<SeatMapRow, 'seatId' | 'status' | 'holdId'> &
-  Partial<Pick<SeatMapRow, 'section' | 'priceTierId'>>;
+import { publicSeatMap, type PublicSeatDelta } from '@seatlock/seat-map-codec';
 
 function roomFor(performanceId: string): string {
   return `perf:${performanceId}`;
@@ -50,12 +44,12 @@ export class SeatMapGateway implements OnGatewayConnection {
     const hash = await this.redis.hgetall(seatMapRedisKey(body.performanceId));
     client.emit('seatmap:snapshot', {
       performanceId: body.performanceId,
-      seats: Object.values(parseSeatMapHash(hash)),
+      seats: publicSeatMap(hash), // no holdId: it is the checkout capability
     });
   }
 
   /** Called by RealtimeProjectionController, never directly by a client. */
-  pushDelta(performanceId: string, seats: readonly SeatMapDelta[]): void {
+  pushDelta(performanceId: string, seats: readonly PublicSeatDelta[]): void {
     this.server.to(roomFor(performanceId)).emit('seatmap:delta', { performanceId, seats });
   }
 }

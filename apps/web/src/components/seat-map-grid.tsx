@@ -44,7 +44,7 @@ export function SeatMapGrid({ seats, selected, onToggle }: SeatMapGridProps) {
                     type="button"
                     disabled={isHeld}
                     onClick={() => onToggle(seat.seatId)}
-                    title={`${seat.seatId} -- ${seat.status}${seat.holdId ? ` (${seat.holdId})` : ''}`}
+                    title={`${seat.seatId} -- ${seat.status}`}
                     className={cn(
                       'size-9 rounded-md border text-xs font-medium transition-colors',
                       isHeld && 'cursor-not-allowed border-transparent bg-muted text-muted-foreground',

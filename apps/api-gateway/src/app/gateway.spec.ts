@@ -14,7 +14,7 @@ import type { OrderQueryService, OrderView } from './order-query.service.js';
 import { OrdersController } from './orders.controller.js';
 import { ParseSafeIdPipe } from './safe-id.pipe.js';
 import { SeatsController } from './seats.controller.js';
-import type { SeatmapQueryService } from './seatmap-query.service.js';
+import { SeatmapQueryService } from './seatmap-query.service.js';
 
 interface Emitted { topic: string; msg: { key: string; value: Buffer; partition: number } }
 
@@ -101,6 +101,19 @@ describe('SeatsController.holdSeats', () => {
   });
   it('rejects an over-long key', async () => {
     await expect(run('perf-1', 'x'.repeat(201))).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('GET seatmap', () => {
+  it('response never carries holdId (checkout capability)', async () => {
+    const hash = { 'A-1.status': 'HELD', 'A-1.section': 's', 'A-1.priceTierId': 't', 'A-1.holdId': 'secret-hold' };
+    // Real service, fake Redis: Object.create skips the constructor's Redis client.
+    const query = Object.assign(Object.create(SeatmapQueryService.prototype), {
+      redis: { hgetall: async () => hash },
+    }) as SeatmapQueryService;
+    const res = await new SeatsController(fakeProducer().svc, query).getSeatMap('perf-1');
+    expect(res.seats).toEqual([{ seatId: 'A-1', section: 's', priceTierId: 't', status: 'HELD' }]);
+    expect(JSON.stringify(res)).not.toContain('secret-hold');
   });
 });
 

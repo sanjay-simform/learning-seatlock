@@ -107,7 +107,9 @@ export function decide(state: SagaState, input: SagaInput): readonly SagaEvent[]
 
     case 'RefundGaveUp': {
       const order = state[input.orderId];
-      if (!order || order.status !== 'REFUNDING') return [];
+      // A stale dead letter (e.g. the superseded PAYMENT_UNKNOWN refund) must not mark the refund
+      // currently owed stuck: REFUND_STUCK owes nothing on restore, so that refund would be lost.
+      if (!order || order.status !== 'REFUNDING' || input.reason !== order.refundReason) return [];
       return [{ type: 'RefundStuck', orderId: input.orderId, performanceId: order.performanceId }];
     }
 

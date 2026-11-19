@@ -81,6 +81,8 @@ export interface PaymentTimeoutElapsed {
 export interface RefundGaveUp {
   readonly type: 'RefundGaveUp';
   readonly orderId: string;
+  /** The reason of the dead-lettered refund: only the refund currently owed can get stuck. */
+  readonly reason: RefundReason;
 }
 
 export interface ReservationConfirmedFact {

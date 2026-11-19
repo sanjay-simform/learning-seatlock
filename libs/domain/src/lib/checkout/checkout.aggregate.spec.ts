@@ -45,6 +45,7 @@ const notChargedFor = (reason: Reason): SagaInput => ({
 });
 const refundOk = refundOkFor('PAYMENT_UNKNOWN');
 const refundNotCharged = notChargedFor('PAYMENT_UNKNOWN');
+const gaveUp = (reason: Reason): SagaInput => ({ type: 'RefundGaveUp', orderId: 'o1', reason });
 const timeout = (attempt: number): SagaInput => ({ type: 'PaymentTimeoutElapsed', orderId: 'o1', attempt });
 const reservationConfirmed: SagaInput = {
   type: 'ReservationConfirmed',
@@ -241,7 +242,7 @@ describe('checkout saga — duplicates and late inputs', () => {
       if (given !== stuckRun) expect(spec.given(given).when(refundNotCharged)).toEqual([]);
       expect(spec.given(given).when(payDeclined)).toEqual([]);
       expect(spec.given(given).when(timeout(3))).toEqual([]);
-      expect(spec.given(given).when({ type: 'RefundGaveUp', orderId: 'o1' })).toEqual([]);
+      expect(spec.given(given).when(gaveUp('PAYMENT_UNKNOWN'))).toEqual([]);
       expect(spec.given(given).when(reservationConfirmed)).toEqual([]);
       expect(spec.given(given).when(holdConfirmRejected)).toEqual([]);
     }
@@ -251,7 +252,7 @@ describe('checkout saga — duplicates and late inputs', () => {
     expect(spec.given([]).when(paySucceeded)).toEqual([]);
     expect(spec.given([]).when(refundOk)).toEqual([]);
     expect(spec.given([]).when(timeout(1))).toEqual([]);
-    expect(spec.given([]).when({ type: 'RefundGaveUp', orderId: 'o1' })).toEqual([]);
+    expect(spec.given([]).when(gaveUp('PAYMENT_UNKNOWN'))).toEqual([]);
   });
 
   it('duplicate refund result after refund is a no-op; duplicate confirm fact is a no-op', () => {
@@ -262,14 +263,20 @@ describe('checkout saga — duplicates and late inputs', () => {
 
 describe('checkout saga — refund stuck', () => {
   it('RefundGaveUp while REFUNDING marks the refund stuck', () => {
-    expect(spec.given(unknownRun).when({ type: 'RefundGaveUp', orderId: 'o1' })).toEqual([
+    expect(spec.given(unknownRun).when(gaveUp('PAYMENT_UNKNOWN'))).toEqual([
       { type: 'RefundStuck', ...ref },
     ]);
     expect(statusAfter([...unknownRun, { type: 'RefundStuck', ...ref }])).toBe('REFUND_STUCK');
   });
 
+  it('RefundGaveUp for a stale refund reason is a no-op; matching reason -> RefundStuck', () => {
+    const lateRefunding = [...notChargedRun, succeeded, refundRequested('LATE_PAYMENT')];
+    expect(spec.given(lateRefunding).when(gaveUp('PAYMENT_UNKNOWN'))).toEqual([]);
+    expect(spec.given(lateRefunding).when(gaveUp('LATE_PAYMENT'))).toEqual([{ type: 'RefundStuck', ...ref }]);
+  });
+
   it('RefundGaveUp outside REFUNDING is a no-op', () => {
-    expect(spec.given(paid).when({ type: 'RefundGaveUp', orderId: 'o1' })).toEqual([]);
+    expect(spec.given(paid).when(gaveUp('PAYMENT_UNKNOWN'))).toEqual([]);
   });
 
   const stuckRun: SagaEvent[] = [...unknownRun, { type: 'RefundStuck', ...ref }];

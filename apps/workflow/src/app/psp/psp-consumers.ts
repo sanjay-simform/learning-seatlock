@@ -73,7 +73,12 @@ export async function startPspConsumers(deps: PspConsumerDeps): Promise<{ stop: 
       onDeadLetter: async (envelope) => {
         const task = decodeRefundTask(envelope);
         if (!task) return;
-        await sendSagaCommand({ type: 'RefundGaveUp', orderId: task.orderId, performanceId: task.performanceId });
+        await sendSagaCommand({
+          type: 'RefundGaveUp',
+          orderId: task.orderId,
+          performanceId: task.performanceId,
+          reason: task.reason,
+        });
       },
     },
   );

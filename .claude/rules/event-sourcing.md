@@ -96,7 +96,7 @@ keyed by orderId). Hosted by `workflow` (`apps/workflow/src/app/saga/`), a state
 - Late-payment rule: a `SUCCEEDED` `PaymentResult` after the order concluded "not charged" (FAILED / PAYMENT_FAILED /
   refunding for unknown) emits `PaymentSucceeded` + `RefundRequested(LATE_PAYMENT)` — never leak a charge.
 - A `RefundResult` is tied to its refund by `reason`; a non-matching one is ignored. `NOT_CHARGED` from REFUNDING/REFUND_STUCK -> `OrderFailed` (unless a charge was observed: then it stays REFUNDING).
-- `RefundGaveUp` (refund dead-lettered) -> `RefundStuck` -> status `REFUND_STUCK`. Terminal only for the `StartCheckout`
+- `RefundGaveUp` (refund dead-lettered; carries that refund's `reason`, a non-matching one is ignored) -> `RefundStuck` -> status `REFUND_STUCK`. Terminal only for the `StartCheckout`
   gate: a matching `SUCCEEDED` refund (e.g. after `./x dlq requeue payment.refund`) resolves it to `REFUNDED`.
   A matching `NOT_CHARGED` (charge never observed) concludes it `OrderFailed(NOT_CHARGED)` from `REFUND_STUCK` too, so a
   charge landing later hits the late-payment rule and is refunded (fixed in the Phase 5 final review; a reproduction found a

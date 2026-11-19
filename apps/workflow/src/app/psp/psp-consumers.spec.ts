@@ -128,7 +128,7 @@ describe('startPspConsumers', () => {
     const s = await setup();
     await s.doCharge(charge('o1', 'tok_refund_fail'));
     await expect(s.doRefund(refund('o1'))).rejects.toThrow();
-    await s.deadLetter(refund('o1'));
-    expect(s.sent.at(-1)).toEqual({ type: 'RefundGaveUp', orderId: 'o1', performanceId: 'p1' });
+    await s.deadLetter(refund('o1', 'LATE_PAYMENT'));
+    expect(s.sent.at(-1)).toEqual({ type: 'RefundGaveUp', orderId: 'o1', performanceId: 'p1', reason: 'LATE_PAYMENT' });
   });
 });

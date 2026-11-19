@@ -47,6 +47,8 @@ message PaymentTimeoutElapsed {
 message RefundGaveUp {
   string order_id = 1;
   string performance_id = 2;
+  // The RefundRequested reason of the dead-lettered refund (echoed from RefundTask.reason).
+  string reason = 3;
 }
 
 // ---- saga events ----

@@ -73,7 +73,7 @@ export function encodeSagaCommand(input: SagaCommand, meta: EnvelopeMeta): Packe
     case 'RefundGaveUp':
       return packEnvelope(
         RefundGaveUpSchema,
-        create(RefundGaveUpSchema, { orderId: input.orderId, performanceId: input.performanceId }),
+        create(RefundGaveUpSchema, { orderId: input.orderId, performanceId: input.performanceId, reason: input.reason }),
         meta,
       );
   }
@@ -117,7 +117,10 @@ export function decodeSagaCommand(envelope: Envelope): SagaCommand | undefined {
     }
     case RefundGaveUpSchema.typeName: {
       const m = unpackPayload(envelope, RefundGaveUpSchema);
-      return { type: 'RefundGaveUp', orderId: m.orderId, performanceId: m.performanceId };
+      if (!isRefundReason(m.reason)) {
+        throw new SagaCodecError(`RefundGaveUp for order ${m.orderId}: unknown reason "${m.reason}"`);
+      }
+      return { type: 'RefundGaveUp', orderId: m.orderId, performanceId: m.performanceId, reason: m.reason };
     }
     default:
       return undefined;

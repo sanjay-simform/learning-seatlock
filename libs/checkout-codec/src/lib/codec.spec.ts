@@ -5,6 +5,7 @@ import {
   OrderFailedSchema,
   PaymentFailedSchema,
   PaymentResultSchema,
+  RefundGaveUpSchema,
   RefundRequestedSchema,
   RefundResultSchema,
   RefundTaskSchema,
@@ -29,7 +30,7 @@ describe('saga command codec', () => {
     { type: 'RefundResult', ...ref, outcome: 'SUCCEEDED', reason: 'LATE_PAYMENT' },
     { type: 'RefundResult', ...ref, outcome: 'NOT_CHARGED', reason: 'HOLD_LOST' },
     { type: 'PaymentTimeoutElapsed', ...ref, attempt: 2 },
-    { type: 'RefundGaveUp', ...ref },
+    { type: 'RefundGaveUp', ...ref, reason: 'PAYMENT_UNKNOWN' },
   ];
   it.each(commands)('round-trips $type', (command) => {
     const packed = encodeSagaCommand(command, meta);
@@ -60,6 +61,12 @@ describe('saga command codec', () => {
   it('throws on an unknown RefundResult.reason', () => {
     const env = bad(RefundResultSchema, create(RefundResultSchema, { ...ref, outcome: 'SUCCEEDED', reason: 'NOPE' }));
     expect(() => decodeSagaCommand(env)).toThrow(/unknown reason/);
+  });
+  it('throws on an empty/unknown RefundGaveUp.reason', () => {
+    expect(() => decodeSagaCommand(bad(RefundGaveUpSchema, create(RefundGaveUpSchema, ref)))).toThrow(SagaCodecError);
+    expect(() => decodeSagaCommand(bad(RefundGaveUpSchema, create(RefundGaveUpSchema, { ...ref, reason: 'NOPE' })))).toThrow(
+      /unknown reason/,
+    );
   });
   it('throws on an unknown RefundResult.outcome', () => {
     const env = bad(RefundResultSchema, create(RefundResultSchema, { ...ref, outcome: 'MAYBE', reason: 'HOLD_LOST' }));

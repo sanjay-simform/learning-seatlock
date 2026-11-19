@@ -47,17 +47,15 @@ describe('CreateOrderDto', () => {
 });
 
 describe('mintHold', () => {
-  it('derives a stable holdId from the key', () => {
-    const a = mintHold('p', 'k1');
-    expect(a).toEqual(mintHold('p', 'k1'));
-    expect(a.idempotencyKey).toBe('k1');
-    expect(a.holdId).toMatch(/^hold-[0-9a-f]{32}$/);
-    expect(mintHold('q', 'k1').holdId).not.toBe(a.holdId);
+  it('same performance + key -> same holdId; different key/performance -> different', () => {
+    const a = mintHold('p', 'k1').holdId;
+    expect(a).toBe(mintHold('p', 'k1').holdId);
+    expect(a).toMatch(/^hold-[0-9a-f]{32}$/);
+    expect(mintHold('q', 'k1').holdId).not.toBe(a);
+    expect(mintHold('p', 'k2').holdId).not.toBe(a);
   });
   it('mints unique ids without a key', () => {
-    const a = mintHold('p', undefined);
-    expect(a.idempotencyKey).toBe(a.holdId);
-    expect(mintHold('p', undefined).holdId).not.toBe(a.holdId);
+    expect(mintHold('p', undefined).holdId).not.toBe(mintHold('p', undefined).holdId);
   });
 });
 
@@ -77,27 +75,32 @@ describe('CommandProducerService.sendSagaCommand', () => {
 });
 
 describe('SeatsController.holdSeats', () => {
-  const run = async (key?: string) => {
+  const run = async (perf: string, key?: string) => {
     const { emitted, svc } = fakeProducer();
     const c = new SeatsController(svc, {} as SeatmapQueryService);
-    const res = await c.holdSeats('perf-1', { seatIds: ['A-1'] }, key);
-    const env = unpackEnvelope(emitted[0]!.msg.value);
-    return { res, topic: emitted[0]!.topic, idem: idempotencyKeyForHoldSeats(env) };
+    const res = await c.holdSeats(perf, { seatIds: ['A-1'] }, key);
+    const idem = idempotencyKeyForHoldSeats(unpackEnvelope(emitted[0]!.msg.value));
+    return { res, topic: emitted[0]!.topic, idem };
   };
-  it('replayed Idempotency-Key -> same holdId and idempotency key', async () => {
-    const a = await run('abc');
-    const b = await run('abc');
+  it('same performance + header -> same holdId and same wire key (== holdId)', async () => {
+    const a = await run('perf-1', 'abc');
+    const b = await run('perf-1', 'abc');
     expect(a.res.holdId).toBe(b.res.holdId);
-    expect(a.idem).toBe('abc');
+    expect(a.idem).toBe(b.idem);
+    expect(a.idem).toBe(a.res.holdId);
     expect(a.topic).toBe(COMMANDS_TOPIC);
   });
-  it('no key -> unique holdId, idempotency key = holdId', async () => {
-    const a = await run();
+  it('different performance or header never share a wire key', async () => {
+    const keys = [await run('perf-1', 'abc'), await run('perf-2', 'abc'), await run('perf-1', 'abd')].map((r) => r.idem);
+    expect(new Set(keys).size).toBe(3);
+  });
+  it('no header -> unique holdId, wire key = holdId', async () => {
+    const a = await run('perf-1');
     expect(a.idem).toBe(a.res.holdId);
-    expect((await run()).res.holdId).not.toBe(a.res.holdId);
+    expect((await run('perf-1')).res.holdId).not.toBe(a.res.holdId);
   });
   it('rejects an over-long key', async () => {
-    await expect(run('x'.repeat(201))).rejects.toBeInstanceOf(BadRequestException);
+    await expect(run('perf-1', 'x'.repeat(201))).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

@@ -10,7 +10,8 @@ REST + OpenAPI (`/api`, docs `/api/docs`). Produces commands to Kafka; reads Red
 - `GET  /orders/:orderId` -> Redis hash `order:<id>` (status, performanceId, holdId, updatedAtMs; projector-written); 404 if empty
 
 ## Rules
-- holdId is server-minted (never accepted in the body). Optional `Idempotency-Key` header (1..200 chars): holdId = `hold-`+sha256(`perf:key`)[0..32], idempotency_key = header, so a retry returns the same holdId and seat-writer drops the dupe. No header: holdId = uuidv7 = idempotency key.
+- holdId is server-minted (never accepted in the body). Optional `Idempotency-Key` header (1..200 chars): holdId = `hold-`+sha256(`perf:key`)[0..32]; no header: uuidv7. The wire idempotency_key is always the holdId (scoped, so no cross-client/performance collision); a retry returns the same holdId and seat-writer drops the dupe.
+- Parked (item B): a retry with the same Idempotency-Key AFTER the hold expired is dropped by the writer's idempotency cache, or accepted after a restore from an older snapshot (cache not rebuilt from replay). Known, tracked.
 - Every `:id`/`:orderId` goes through `ParseSafeIdPipe` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`; no `::`) -> 400.
 - `CommandProducerService`: `send()` -> `seatlock.commands.v1`, `sendSagaCommand()` -> `seatlock.saga-commands.v1`; both key=performanceId with explicit `partitionForKey` (mandatory).
 

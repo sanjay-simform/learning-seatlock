@@ -23,10 +23,9 @@ export const options = {
 const oversold = new Counter('oversold');
 
 export default function () {
-  const holdId = `${__VU}-${__ITER}-${Date.now()}`;
   const res = http.post(
     `${BASE_URL}/performances/${PERFORMANCE_ID}/holds`,
-    JSON.stringify({ seatIds: ['A-1'], holdId }),
+    JSON.stringify({ seatIds: ['A-1'] }),
     { headers: { 'Content-Type': 'application/json' } },
   );
   check(res, { 'accepted (202)': (r) => r.status === 202 });

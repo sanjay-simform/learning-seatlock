@@ -54,7 +54,7 @@ export class SeatsController {
     if (idempotencyHeader !== undefined && (idempotencyHeader.length === 0 || idempotencyHeader.length > 200)) {
       throw new BadRequestException('Idempotency-Key must be 1..200 chars');
     }
-    const { holdId, idempotencyKey } = mintHold(performanceId, idempotencyHeader);
+    const { holdId } = mintHold(performanceId, idempotencyHeader);
     const correlationId = newId();
 
     await runWithCorrelation({ correlationId, causationId: correlationId }, async () => {
@@ -64,7 +64,6 @@ export class SeatsController {
           performanceId,
           seatIds: body.seatIds,
           holdId,
-          idempotencyKey,
           requestedAtMs: Date.now(),
           ttlSeconds: HOLD_TTL_SECONDS,
         },

@@ -55,8 +55,6 @@ export interface HoldSeatsCommand {
   readonly holdId: string;
   readonly requestedAtMs: number;
   readonly ttlSeconds?: number;
-  /** Client retry-dedupe key; the codec falls back to holdId when absent. */
-  readonly idempotencyKey?: string;
 }
 
 export interface ExpireHoldCommand {

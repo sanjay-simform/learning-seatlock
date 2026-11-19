@@ -165,8 +165,9 @@ export function decodeEvent(envelope: Envelope): DomainEvent | undefined {
     }
     case HoldConfirmRejectedSchema.typeName: {
       const msg = unpackPayload(envelope, HoldConfirmRejectedSchema);
-      const reason = reasonFromWire(msg.reason);
-      if (!reason) return undefined;
+      // Never skipped: the saga refunds a PAID order on this fact, so dropping it would strand the
+      // charge. HOLD_NOT_FOUND is the only reason emitted today; an unknown/unspecified one maps to it.
+      const reason = reasonFromWire(msg.reason) ?? 'HOLD_NOT_FOUND';
       return { type: 'HoldConfirmRejected', performanceId: msg.performanceId, holdId: msg.holdId, reason };
     }
     case PerformanceCancelledSchema.typeName: {

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Command, DomainEvent } from '@seatlock/domain';
-import { unpackEnvelope } from '@seatlock/messaging';
+import { create } from '@bufbuild/protobuf';
+import { HoldConfirmRejectedSchema } from '@seatlock/contracts';
+import { packEnvelope, unpackEnvelope } from '@seatlock/messaging';
 import { decodeCommand, encodeCommand } from './commands.js';
 import { decodeEvent, encodeEvent } from './events.js';
 
@@ -142,6 +144,18 @@ describe('unknown wire types', () => {
   it('HoldConfirmRejected', () => {
     const event: DomainEvent = { type: 'HoldConfirmRejected', performanceId: 'perf-1', holdId: 'h1', reason: 'HOLD_NOT_FOUND' };
     expect(decodeEvent(unpackEnvelope(encodeEvent(event, meta).bytes))).toEqual(event);
+  });
+
+  it('HoldConfirmRejected with an unknown/unspecified reason still decodes (as HOLD_NOT_FOUND)', () => {
+    for (const reason of [0, 999]) {
+      const wire = create(HoldConfirmRejectedSchema, { performanceId: 'perf-1', holdId: 'h1', reason });
+      expect(decodeEvent(unpackEnvelope(packEnvelope(HoldConfirmRejectedSchema, wire, meta).bytes))).toEqual({
+        type: 'HoldConfirmRejected',
+        performanceId: 'perf-1',
+        holdId: 'h1',
+        reason: 'HOLD_NOT_FOUND',
+      });
+    }
   });
 
   it('PerformanceCancelled', () => {

@@ -1,51 +1,48 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
-@custom-variant dark (&:is(.dark *));
-
+/* Soft "paper & petal" palette: warm cream ground, plum ink, coral primary. Seat/tier hues are
+   pastel but each pair keeps >= 4.5:1 text contrast. Light only (an event-booking storefront). */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-}
+  --radius: 0.9rem;
+  --background: oklch(0.975 0.013 85);
+  --foreground: oklch(0.27 0.035 300);
+  --card: oklch(0.994 0.006 85);
+  --card-foreground: oklch(0.27 0.035 300);
+  --popover: oklch(0.994 0.006 85);
+  --popover-foreground: oklch(0.27 0.035 300);
+  --primary: oklch(0.57 0.15 18);
+  --primary-foreground: oklch(0.99 0.008 85);
+  --primary-soft: oklch(0.94 0.04 18);
+  --secondary: oklch(0.94 0.025 295);
+  --secondary-foreground: oklch(0.34 0.07 295);
+  --muted: oklch(0.955 0.012 85);
+  --muted-foreground: oklch(0.5 0.03 300);
+  --accent: oklch(0.94 0.03 18);
+  --accent-foreground: oklch(0.4 0.1 18);
+  --destructive: oklch(0.54 0.18 25);
+  --destructive-foreground: oklch(0.99 0.008 85);
+  --border: oklch(0.9 0.015 85);
+  --input: oklch(0.88 0.018 85);
+  --ring: oklch(0.7 0.1 18);
 
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  /* seat tiers */
+  --tier-premium: oklch(0.9 0.05 295);
+  --tier-premium-edge: oklch(0.72 0.1 295);
+  --tier-standard: oklch(0.92 0.05 160);
+  --tier-standard-edge: oklch(0.7 0.09 160);
+  --tier-balcony: oklch(0.92 0.04 230);
+  --tier-balcony-edge: oklch(0.7 0.08 230);
+  /* seat states */
+  --seat-held: oklch(0.93 0.07 85);
+  --seat-held-ink: oklch(0.45 0.08 70);
+  --seat-sold: oklch(0.91 0.01 300);
+  --seat-sold-ink: oklch(0.62 0.02 300);
+  /* status */
+  --ok: oklch(0.52 0.11 160);
+  --ok-soft: oklch(0.94 0.05 160);
+  --warn-soft: oklch(0.94 0.07 85);
+  --warn: oklch(0.47 0.09 70);
 }
 
 @theme inline {
@@ -57,6 +54,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -68,10 +66,16 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 3px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 6px);
+  --font-sans: var(--nf-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--nf-display), ui-serif, Georgia, serif;
 }
 
 @layer base {
@@ -79,6 +83,25 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  h1, h2, h3 {
+    font-family: var(--nf-display), ui-serif, Georgia, serif;
+    letter-spacing: -0.01em;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* held seats get a diagonal hatch so state is not colour-only */
+.seat-hatch {
+  background-image: repeating-linear-gradient(135deg, transparent 0 4px, oklch(0.8 0.08 85 / 0.55) 4px 6px);
+}
+@keyframes seat-pulse { 0%,100% { box-shadow: 0 0 0 0 oklch(0.57 0.15 18 / 0.35); } 50% { box-shadow: 0 0 0 5px oklch(0.57 0.15 18 / 0); } }
+.seat-flash { animation: seat-pulse 1.2s ease-out 1; }

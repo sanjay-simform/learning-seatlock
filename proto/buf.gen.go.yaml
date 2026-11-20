@@ -3,6 +3,7 @@ inputs:
   - directory: .
     paths:
       - seatlock/v1/telemetry.proto
+      - seatlock/v1/envelope.proto
 managed:
   enabled: true
   override:

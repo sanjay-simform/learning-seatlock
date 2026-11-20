@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { Client, credentials } from '@grpc/grpc-js';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { ADMISSION_GATE, readAdmissionGate } from './admission-token.js';
 import { COMMAND_KAFKA_CLIENT, CommandProducerService } from './command-producer.service.js';
@@ -8,6 +9,8 @@ import { QueueController } from './queue.controller.js';
 import { QueueQueryService } from './queue-query.service.js';
 import { SeatmapQueryService } from './seatmap-query.service.js';
 import { SeatsController } from './seats.controller.js';
+import { TelemetryController } from './telemetry.controller.js';
+import { readTelemetryGrpcUrl, TELEMETRY_CLIENT, TelemetryQueryService } from './telemetry-query.service.js';
 
 @Module({
   imports: [
@@ -27,7 +30,11 @@ import { SeatsController } from './seats.controller.js';
       },
     ]),
   ],
-  controllers: [SeatsController, OrdersController, QueueController],
-  providers: [CommandProducerService, SeatmapQueryService, OrderQueryService, QueueQueryService, { provide: ADMISSION_GATE, useValue: readAdmissionGate(process.env) }],
+  controllers: [SeatsController, OrdersController, QueueController, TelemetryController],
+  providers: [CommandProducerService, SeatmapQueryService, OrderQueryService, QueueQueryService, { provide: ADMISSION_GATE, useValue: readAdmissionGate(process.env) },
+    // Lazy channel: constructing the client does not connect, so the gateway boots with telemetry down.
+    { provide: TELEMETRY_CLIENT, useFactory: () => new Client(readTelemetryGrpcUrl(process.env), credentials.createInsecure()) },
+    TelemetryQueryService,
+  ],
 })
 export class AppModule {}

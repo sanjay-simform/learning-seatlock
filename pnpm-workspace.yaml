@@ -11,5 +11,6 @@ allowBuilds:
   '@scarf/scarf': false # telemetry-ping install script, no functional purpose -- denied
   '@swc/core': true
   esbuild: true
+  protobufjs: false # postinstall only checks versions; not needed (grpc-js dep)
   sharp: true
   unrs-resolver: true

@@ -227,3 +227,37 @@ Once run, record: VUs attempted, SeatsHeld count (must be exactly 1), rejections
 - Workflow READY (all 6 waiting-room partitions) ~6.3s after SIGKILL (bounded by the 6s session timeout); cold start 8.6-11.1s.
 - Projection rebuild from zero, 83 `wr:*` keys, ~8.4s including projector process start.
 - `tools/k6/onsale.js` created but NOT RUN (k6 unavailable), like the oversell proof. Needs api-gateway with `WAITING_ROOM_ENABLED=true` + `ADMISSION_SECRET`, seat-writer, projector, workflow, and a seeded performance. Record: join->token p95, admitted count vs capacity.
+
+### Phase 7 — telemetry ingest benchmark (Go vs Node)
+
+Same endpoint (`POST /v1/events`), same validation rules, same envelope, one produce wave per 50-event batch, explicit partitions (3), acks=all.
+Go = `apps/telemetry` (franz-go, `ProduceSync` per batch); Node = `tools/scripts/src/bench-node-ingest.ts` (plain `node:http` + `libs/messaging` `KafkaProducer`, one produce per event in a `Promise.all`; NOT a Nest service).
+Load = `apps/telemetry/cmd/loadgen`: 64 connections, batch 50, 30s, 2000 sessions (50 bots), 3 runs each, run-scoped topics/schemas, median reported.
+Reproduce: `set -a; eval "$(rg '^(KAFKA_BROKERS|POSTGRES_URL)=' .env.example)"; set +a; tools/scripts/bench-ingest.sh go <runid>` and `... node <runid>` (needs infra up, ports 3005/50051/3006 free; delete `seatlock.telemetry.bench.*` topics and `t_bench_*` schemas after).
+
+Machine caveat: 12 logical cores (`nproc`), 15.6GB RAM total (~6GB budgeted for this project), shared with Compose infra (Kafka/Postgres/Redis/RabbitMQ) and the load generator itself, which runs on the same host and competes for CPU. Single-node Kafka, replication 1. CPU% = delta of /proc utime+stime per second (100% = one core), RSS via `ps`. Numbers are for relative comparison on this box only.
+
+| Metric (median of 3) | Go | Node |
+|---|---|---|
+| events/s accepted | 360,090 | 43,907 |
+| request p50 / p95 / p99 (ms) | 6.64 / 16.09 / 23.37 | 69.86 / 101.41 / 142.90 |
+| server CPU avg | ~645% (6.5 cores) | ~139% (1 core, single event loop) |
+| server RSS avg / peak | 760 MB / 1,232 MB (peak across runs: 1,142-1,276) | 328 MB / 336 MB |
+| errors | 0 | 0 |
+
+Raw (`loadgen -json` + sampler; Go runs, then Node runs):
+
+```
+go   run=1 requests=218681 accepted=10934050 eventsPerSec=364419 p50=6.57 p95=16.09 p99=23.37 cpuAvgPct=645 rssPeakMB=1232 rssAvgMB=778
+go   run=2 requests=216090 accepted=10804500 eventsPerSec=360090 p50=6.64 p95=16.07 p99=24.01 cpuAvgPct=647 rssPeakMB=1142 rssAvgMB=760
+go   run=3 requests=212857 accepted=10642850 eventsPerSec=354674 p50=6.79 p95=16.13 p99=23.14 cpuAvgPct=639 rssPeakMB=1165 rssAvgMB=720
+node run=1 requests=26550  accepted=1327500  eventsPerSec=44216  p50=69.63 p95=102.85 p99=142.90 cpuAvgPct=139 rssPeakMB=334 rssAvgMB=328
+node run=2 requests=26330  accepted=1316500  eventsPerSec=43863  p50=69.86 p95=100.73 p99=160.50 cpuAvgPct=139 rssPeakMB=336 rssAvgMB=328
+node run=3 requests=26357  accepted=1317850  eventsPerSec=43907  p50=70.26 p95=101.41 p99=139.79 cpuAvgPct=139 rssPeakMB=336 rssAvgMB=329
+```
+
+Findings:
+- Go ~8.2x throughput, ~6x lower p95 here. Part of that is Go using ~6.5 cores to Node's 1 (Node's event loop saturates one core; it was not clustered). Per core Go is ~1.3x Node (56k vs 32k ev/s per core). Node used ~2.3x less RAM; Go's RSS (~0.75-1.2GB) is dominated by franz-go produce buffering at this rate, not leaks (it did not grow across runs: separate processes). A fair "Node scaled out" comparison would need `cluster` workers; not done.
+- Not equivalent in two small ways: Node sets `occurredAtMs` to receive time and omits `ipHash` (no per-request sha256); both favour Node slightly.
+- Bot verification (Go, 15s run, 50 bots among 2000 sessions, then waited for window close): `GetBotScore` for bot-0/1/25/49 = score 100, reasons HIGH_RATE + HOLD_WITHOUT_VIEW + UNIFORM_TIMING. Human sessions scored 50 (HIGH_RATE only): at benchmark speed every session gets ~180 ev/s, so the "human" half is not human-like; rules behave as specified, the loadgen cannot throttle per session without losing throughput.
+- Each Go run ingested ~10.8M events into a 3-partition 1h-retention topic (~3GB wire); topics and schemas were dropped afterwards.

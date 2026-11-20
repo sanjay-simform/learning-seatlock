@@ -230,10 +230,14 @@ Once run, record: VUs attempted, SeatsHeld count (must be exactly 1), rejections
 
 ### Phase 7 — telemetry ingest benchmark (Go vs Node)
 
-Same endpoint (`POST /v1/events`), same validation rules, same envelope, one produce wave per 50-event batch, explicit partitions (3), acks=all.
+Same endpoint (`POST /v1/events`), same validation rules, same envelope, one 50-event batch per HTTP request, explicit partitions (3), acks=all. Go hands the whole batch to one `ProduceSync` call; Node has no batch API and issues 50 `producer.send` calls (one per event) in a `Promise.all` per request.
 Go = `apps/telemetry` (franz-go, `ProduceSync` per batch); Node = `tools/scripts/src/bench-node-ingest.ts` (plain `node:http` + `libs/messaging` `KafkaProducer`, one produce per event in a `Promise.all`; NOT a Nest service).
 Load = `apps/telemetry/cmd/loadgen`: 64 connections, batch 50, 30s, 2000 sessions (50 bots), 3 runs each, run-scoped topics/schemas, median reported.
 Reproduce: `set -a; eval "$(rg '^(KAFKA_BROKERS|POSTGRES_URL)=' .env.example)"; set +a; tools/scripts/bench-ingest.sh go <runid>` and `... node <runid>` (needs infra up, ports 3005/50051/3006 free; delete `seatlock.telemetry.bench.*` topics and `t_bench_*` schemas after).
+
+Asymmetries (read before the numbers):
+- The Go process also runs `rollup.Run` (Kafka consumer of the same topic + Postgres windowing/upserts) and the gRPC server; Node only ingests. Go's CPU, RSS and Kafka load include rollup work Node never does, so the comparison understates Go's ingest-only efficiency.
+- Producer defaults differ and neither side sets them (checked in franz-go 1.19.5 `kgo/config.go` and the bundled librdkafka `CONFIGURATION.md`): linger 0 (franz-go) vs 5ms (librdkafka `linger.ms`); franz-go compresses with snappy by default (preference `[snappy, none]`) while librdkafka's default is none; franz-go is idempotent by default (librdkafka `enable.idempotence=false`). Go therefore pays snappy CPU that Node does not.
 
 Machine caveat: 12 logical cores (`nproc`), 15.6GB RAM total (~6GB budgeted for this project), shared with Compose infra (Kafka/Postgres/Redis/RabbitMQ) and the load generator itself, which runs on the same host and competes for CPU. Single-node Kafka, replication 1. CPU% = delta of /proc utime+stime per second (100% = one core), RSS via `ps`. Numbers are for relative comparison on this box only.
 
@@ -241,8 +245,8 @@ Machine caveat: 12 logical cores (`nproc`), 15.6GB RAM total (~6GB budgeted for 
 |---|---|---|
 | events/s accepted | 360,090 | 43,907 |
 | request p50 / p95 / p99 (ms) | 6.64 / 16.09 / 23.37 | 69.86 / 101.41 / 142.90 |
-| server CPU avg | ~645% (6.5 cores) | ~139% (1 core, single event loop) |
-| server RSS avg / peak | 760 MB / 1,232 MB (peak across runs: 1,142-1,276) | 328 MB / 336 MB |
+| server CPU avg | ~645% (6.5 cores) | ~139% (1.4 cores: event loop plus librdkafka native threads) |
+| server RSS avg / peak | 760 MB / 1,165 MB (per-run peaks 1,142-1,232) | 328 MB / 336 MB |
 | errors | 0 | 0 |
 
 Raw (`loadgen -json` + sampler; Go runs, then Node runs):
@@ -257,7 +261,7 @@ node run=3 requests=26357  accepted=1317850  eventsPerSec=43907  p50=70.26 p95=1
 ```
 
 Findings:
-- Go ~8.2x throughput, ~6x lower p95 here. Part of that is Go using ~6.5 cores to Node's 1 (Node's event loop saturates one core; it was not clustered). Per core Go is ~1.3x Node (56k vs 32k ev/s per core). Node used ~2.3x less RAM; Go's RSS (~0.75-1.2GB) is dominated by franz-go produce buffering at this rate, not leaks (it did not grow across runs: separate processes). A fair "Node scaled out" comparison would need `cluster` workers; not done.
+- Go ~8.2x throughput, ~6x lower p95 here. Go used ~6.45 cores to Node's ~1.39 (measured CPU, same basis throughout): per measured core Go is 360,090/6.45 = ~55.8k vs 43,907/1.39 = ~31.6k ev/s, ~1.77x per core, despite Go also doing rollup work and snappy compression (see Asymmetries). Node was not clustered (a single event loop plus librdkafka threads), so a fair "Node scaled out" comparison needs `cluster` workers; not done. Node used ~2.3x less RAM; Go's RSS (~0.7-1.2GB) is dominated by franz-go produce buffering at this rate plus rollup state, not leaks (each run is a separate process).
 - Not equivalent in two small ways: Node sets `occurredAtMs` to receive time and omits `ipHash` (no per-request sha256); both favour Node slightly.
 - Bot verification (Go, 15s run, 50 bots among 2000 sessions, then waited for window close): `GetBotScore` for bot-0/1/25/49 = score 100, reasons HIGH_RATE + HOLD_WITHOUT_VIEW + UNIFORM_TIMING. Human sessions scored 50 (HIGH_RATE only): at benchmark speed every session gets ~180 ev/s, so the "human" half is not human-like; rules behave as specified, the loadgen cannot throttle per session without losing throughput.
 - Each Go run ingested ~10.8M events into a 3-partition 1h-retention topic (~3GB wire); topics and schemas were dropped afterwards.

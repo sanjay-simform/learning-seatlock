@@ -11,7 +11,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | **done — e2e + full-stack smoke passing** (`./x check` green, 31 tasks) — `WorkQueue` (topology/retry/DLQ), `workflow` service, hold TTL + `ExpireHold`, `./x dlq`; e2e expiry test passing |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | **done — e2e passing** (`./x check` green, 35 tasks; saga e2e 11 scenarios, 3 consecutive passes ~140s) — pure checkout machine, saga host in `workflow`, mock PSP, `ConfirmReservation`/`CancelPerformance`, orders API + order read model |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | **done — e2e passing** (`./x check` green, 39 tasks uncached; waiting-room e2e 4 scenarios, 3 consecutive uncached passes ~53s) — pure waiting-room machine, `WaitingRoomHost` in `workflow`, `wr:*` projection, queue routes + HMAC admission token gate, realtime push; k6 `onsale.js` written, not run |
-| 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | **done** (`./x check` <<X-CHECK-RESULT>>, <<TASK-COUNT>> tasks) — `apps/telemetry` (ingest -> `seatlock.telemetry.v1` -> event-time windows -> Postgres rollups + bot scores, checkpoint in the same tx, no consumer group), gRPC `TelemetryQuery`, api-gateway `GET /api/sessions/:sessionId/bot-score`, Go loadgen vs Node baseline (see Results log); k6 `firehose.js` replaced by the loadgen |
+| 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | **done** (`./x check` green, uncached, 16 projects, 11m1s via `NX_SKIP_NX_CACHE=true`, 42 tasks) — `apps/telemetry` (ingest -> `seatlock.telemetry.v1` -> event-time windows -> Postgres rollups + bot scores, checkpoint in the same tx, no consumer group), gRPC `TelemetryQuery`, api-gateway `GET /api/sessions/:sessionId/bot-score`, Go loadgen vs Node baseline (see Results log); k6 `firehose.js` replaced by the loadgen |
 | 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | not started |
 | 9 | Scale + chaos | Proof | k6 profiles, failure injection, benchmark write-ups | not started |
 
@@ -215,7 +215,7 @@ OPEN, parked (not fixed):
 Spec: `docs/superpowers/specs/2026-11-20-phase7-telemetry-design.md`; plan: `docs/superpowers/plans/2026-11-20-phase7-telemetry.md`.
 Built task-by-task with an independent review after each. Assistant calls made after the user said "go ahead" (no per-decision questions): see decisions.md #37.
 
-Verified: `./x check` <<X-CHECK-RESULT>> (<<TASK-COUNT>> tasks). Go live integration specs (`apps/telemetry/test`, `internal/store`): rollups vs known stream, restart mid-stream (no double count / no partial overwrite),
+Verified: `./x check` green, uncached, 16 projects, 11m1s via `NX_SKIP_NX_CACHE=true` (42 tasks). Go live integration specs (`apps/telemetry/test`, `internal/store`): rollups vs known stream, restart mid-stream (no double count / no partial overwrite),
 rebuild from the log identical, resume below log start fails loudly, duplicate record counted once, idle flush, checkpoint advances past late/unknown records, atomic flush. Benchmark: Results log below.
 
 Findings (review or running; none by typecheck):

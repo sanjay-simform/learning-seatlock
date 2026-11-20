@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	gen "github.com/seatlock/telemetry/internal/gen/seatlock/v1"
+	"github.com/seatlock/telemetry/internal/logx"
 	"github.com/seatlock/telemetry/internal/partition"
 	"google.golang.org/protobuf/proto"
 )
@@ -40,8 +42,18 @@ var (
 	}
 )
 
-// ProduceFn sends one record to an explicit partition.
-type ProduceFn func(ctx context.Context, partition int32, key string, headers map[string]string, value []byte) error
+// Record is one Kafka record bound for an explicit partition.
+type Record struct {
+	Partition int32
+	Key       string
+	Headers   map[string]string
+	Value     []byte
+}
+
+// ProduceFn sends a whole batch in one call. A mid-batch failure can leave a
+// prefix of the batch in Kafka; the client gets 503 and may retry. Event ids
+// are minted per request, so a retry can duplicate that prefix (at-least-once).
+type ProduceFn func(ctx context.Context, recs []Record) error
 
 type inEvent struct {
 	SessionID     string `json:"sessionId"`
@@ -55,16 +67,16 @@ type request struct {
 	Events []inEvent `json:"events"`
 }
 
-func NewHandler(produce ProduceFn, topicPartitions int32, now func() time.Time) http.Handler {
+func NewHandler(produce ProduceFn, topicPartitions int32, now func() time.Time, log *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("POST /v1/events", func(w http.ResponseWriter, r *http.Request) {
-		handle(w, r, produce, topicPartitions, now())
+		handle(w, r, produce, topicPartitions, now(), log)
 	})
 	return mux
 }
 
-func handle(w http.ResponseWriter, r *http.Request, produce ProduceFn, parts int32, now time.Time) {
+func handle(w http.ResponseWriter, r *http.Request, produce ProduceFn, parts int32, now time.Time, log *slog.Logger) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	dec := json.NewDecoder(r.Body)
 	var req request
@@ -89,10 +101,11 @@ func handle(w http.ResponseWriter, r *http.Request, produce ProduceFn, parts int
 	sum := sha256.Sum256([]byte(ip))
 	ipHash := hex.EncodeToString(sum[:])[:16]
 
+	recs := make([]Record, 0, len(req.Events))
 	for _, e := range req.Events {
 		eventID, err := uuid.NewV7()
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			fail(w, r, log, corr, "uuid", err, http.StatusInternalServerError)
 			return
 		}
 		id := eventID.String()
@@ -101,7 +114,7 @@ func handle(w http.ResponseWriter, r *http.Request, produce ProduceFn, parts int
 			TsMs: e.TsMs, UserAgent: e.UserAgent, IpHash: ipHash,
 		})
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			fail(w, r, log, corr, "marshal event", err, http.StatusInternalServerError)
 			return
 		}
 		value, err := proto.Marshal(&gen.Envelope{
@@ -109,14 +122,17 @@ func handle(w http.ResponseWriter, r *http.Request, produce ProduceFn, parts int
 			OccurredAtMs: e.TsMs, Type: payloadType, Payload: payload,
 		})
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			fail(w, r, log, corr, "marshal envelope", err, http.StatusInternalServerError)
 			return
 		}
-		hdr := map[string]string{"eventId": id, "correlationId": corr, "causationId": id}
-		if err := produce(r.Context(), partition.PartitionForKey(e.SessionID, parts), e.SessionID, hdr, value); err != nil {
-			http.Error(w, "produce failed", http.StatusServiceUnavailable)
-			return
-		}
+		recs = append(recs, Record{
+			Partition: partition.PartitionForKey(e.SessionID, parts), Key: e.SessionID,
+			Headers: map[string]string{"eventId": id, "correlationId": corr, "causationId": id}, Value: value,
+		})
+	}
+	if err := produce(r.Context(), recs); err != nil {
+		fail(w, r, log, corr, "produce", err, http.StatusServiceUnavailable)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -136,7 +152,7 @@ func validate(evs []inEvent, now time.Time) error {
 			return fmt.Errorf("event %d: bad performanceId", i)
 		case kinds[e.Kind] == 0:
 			return fmt.Errorf("event %d: unknown kind", i)
-		case e.TsMs <= lo || e.TsMs > hi:
+		case e.TsMs <= 0 || e.TsMs < lo || e.TsMs > hi:
 			return fmt.Errorf("event %d: tsMs out of range", i)
 		}
 	}
@@ -153,4 +169,9 @@ func clientIP(r *http.Request) string {
 		return h
 	}
 	return r.RemoteAddr
+}
+
+func fail(w http.ResponseWriter, r *http.Request, log *slog.Logger, corr, what string, err error, code int) {
+	log.ErrorContext(logx.WithIDs(r.Context(), corr, ""), "ingest failed", "stage", what, "err", err.Error())
+	http.Error(w, http.StatusText(code), code)
 }

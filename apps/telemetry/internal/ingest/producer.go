@@ -37,16 +37,21 @@ func EnsureTopic(ctx context.Context, cl *kgo.Client, topic string) error {
 	return nil
 }
 
-// NewProduceFn returns a synchronous ProduceFn writing to topic.
+// NewProduceFn returns a ProduceFn that writes the whole batch with one
+// ProduceSync and returns the first error.
 func NewProduceFn(cl *kgo.Client, topic string) ProduceFn {
-	return func(ctx context.Context, partition int32, key string, headers map[string]string, value []byte) error {
-		return cl.ProduceSync(ctx, record(topic, partition, key, headers, value)).FirstErr()
+	return func(ctx context.Context, recs []Record) error {
+		ks := make([]*kgo.Record, len(recs))
+		for i, r := range recs {
+			ks[i] = record(topic, r)
+		}
+		return cl.ProduceSync(ctx, ks...).FirstErr()
 	}
 }
 
-func record(topic string, partition int32, key string, headers map[string]string, value []byte) *kgo.Record {
-	r := &kgo.Record{Topic: topic, Partition: partition, Key: []byte(key), Value: value}
-	for k, v := range headers {
+func record(topic string, in Record) *kgo.Record {
+	r := &kgo.Record{Topic: topic, Partition: in.Partition, Key: []byte(in.Key), Value: in.Value}
+	for k, v := range in.Headers {
 		r.Headers = append(r.Headers, kgo.RecordHeader{Key: k, Value: []byte(v)})
 	}
 	return r

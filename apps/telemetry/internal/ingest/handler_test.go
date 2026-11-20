@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,21 +27,25 @@ type call struct {
 }
 
 type capture struct {
-	calls []call
-	err   error
+	calls   []call
+	batches int
+	err     error
 }
 
-func (c *capture) fn(_ context.Context, p int32, k string, h map[string]string, v []byte) error {
+func (c *capture) fn(_ context.Context, recs []Record) error {
+	c.batches++
 	if c.err != nil {
 		return c.err
 	}
-	c.calls = append(c.calls, call{p, k, h, v})
+	for _, r := range recs {
+		c.calls = append(c.calls, call{r.Partition, r.Key, r.Headers, r.Value})
+	}
 	return nil
 }
 
 func do(t *testing.T, c *capture, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	h := NewHandler(c.fn, 3, func() time.Time { return fixedNow })
+	h := NewHandler(c.fn, 3, func() time.Time { return fixedNow }, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	req := httptest.NewRequest(http.MethodPost, "/v1/events", strings.NewReader(body))
 	req.RemoteAddr = "10.1.2.3:5555"
 	for k, v := range hdr {
@@ -75,7 +81,7 @@ func TestValidationRejectsWithNothingProduced(t *testing.T) {
 		"ts zero":           batch(ev("s1", "PAGE_VIEW", 0)),
 		"ts negative":       batch(ev("s1", "PAGE_VIEW", -5)),
 		"ts future":         batch(ev("s1", "PAGE_VIEW", now+60_001)),
-		"ts too old":        batch(ev("s1", "PAGE_VIEW", now-3_600_000)),
+		"ts too old":        batch(ev("s1", "PAGE_VIEW", now-3_600_001)),
 		"bad performance":   `{"events":[{"sessionId":"s1","performanceId":"a b","kind":"PAGE_VIEW","tsMs":` + fmt.Sprint(now) + `}]}`,
 		"long performance":  `{"events":[{"sessionId":"s1","performanceId":"` + strings.Repeat("p", 65) + `","kind":"PAGE_VIEW","tsMs":` + fmt.Sprint(now) + `}]}`,
 		"malformed json":    `{"events":[`,
@@ -96,6 +102,16 @@ func TestValidationRejectsWithNothingProduced(t *testing.T) {
 	}
 }
 
+func TestTsBoundariesAccepted(t *testing.T) {
+	now := fixedNow.UnixMilli()
+	for _, ts := range []int64{now - 3_600_000, now + 60_000} {
+		c := &capture{}
+		if rr := do(t, c, batch(ev("s1", "PAGE_VIEW", ts)), nil); rr.Code != 202 {
+			t.Fatalf("ts=%d code=%d", ts, rr.Code)
+		}
+	}
+}
+
 func TestSuccessProducesEnvelopes(t *testing.T) {
 	now := fixedNow.UnixMilli()
 	c := &capture{}
@@ -104,8 +120,8 @@ func TestSuccessProducesEnvelopes(t *testing.T) {
 	if rr.Code != http.StatusAccepted || strings.TrimSpace(rr.Body.String()) != `{"accepted":2}` {
 		t.Fatalf("code=%d body=%s", rr.Code, rr.Body)
 	}
-	if len(c.calls) != 2 {
-		t.Fatalf("calls=%d", len(c.calls))
+	if len(c.calls) != 2 || c.batches != 1 {
+		t.Fatalf("calls=%d batches=%d", len(c.calls), c.batches)
 	}
 	for i, cl := range c.calls {
 		var env gen.Envelope
@@ -176,13 +192,14 @@ func TestBadCorrelationIdReplaced(t *testing.T) {
 
 func TestProduceFailure503(t *testing.T) {
 	c := &capture{err: errors.New("broker down")}
-	if rr := do(t, c, batch(ev("s1", "PAGE_VIEW", fixedNow.UnixMilli())), nil); rr.Code != 503 {
-		t.Fatalf("code=%d", rr.Code)
+	rr := do(t, c, batch(ev("s1", "PAGE_VIEW", fixedNow.UnixMilli())), nil)
+	if rr.Code != 503 || strings.Contains(rr.Body.String(), "accepted") {
+		t.Fatalf("code=%d body=%s", rr.Code, rr.Body)
 	}
 }
 
 func TestHealth(t *testing.T) {
-	h := NewHandler((&capture{}).fn, 3, time.Now)
+	h := NewHandler((&capture{}).fn, 3, time.Now, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if rr.Code != 200 {

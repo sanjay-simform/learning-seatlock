@@ -1,12 +1,17 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
-import { EVENTS_TOPIC, consumerGroup } from '@seatlock/messaging';
+import { EVENTS_TOPIC, consumerGroup, ensureTopics } from '@seatlock/messaging';
 import { AppModule } from './app/app.module.js';
 import { RedisIoAdapter } from './app/redis-io.adapter.js';
 
 async function bootstrap() {
-  const brokers = [process.env['KAFKA_BROKERS'] ?? 'localhost:19092'];
+  const brokerList = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
+  const brokers = [brokerList];
+
+  // Create topics with our partition/retention config before the consumer subscribes; otherwise the broker
+  // would auto-create a missing topic (events.v1, waiting-room.v1) with defaults (1 partition, 7d).
+  await ensureTopics({ brokers: brokerList });
 
   const app = await NestFactory.create(AppModule);
   app.useWebSocketAdapter(new RedisIoAdapter(app));

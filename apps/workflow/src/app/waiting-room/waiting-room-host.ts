@@ -97,8 +97,10 @@ export class WaitingRoomHost {
     if (!state) throw new Error(`waiting-room: message on ${message.topic}[${partition}] but partition is not restored`);
     if (!message.value) return;
     const envelope = unpackEnvelope(message.value);
-    const input = decodeWaitingRoomCommand(envelope); // WaitingRoomCodecError propagates: fatal by design
-    if (!input) return;
+    const decoded = decodeWaitingRoomCommand(envelope); // WaitingRoomCodecError propagates: fatal by design
+    if (!decoded) return;
+    // A tick left unhandled across a restart carries a stale nowMs: admitting with it would hand out already-lapsed deadlines.
+    const input = decoded.type === 'AdmitTick' ? { ...decoded, nowMs: Math.max(decoded.nowMs, Date.now()) } : decoded;
     if (input.type === 'AdmitTick') this.inFlight.get(partition)?.delete(input.performanceId);
 
     const meta = { correlationId: envelope.correlationId, causationId: envelope.eventId };

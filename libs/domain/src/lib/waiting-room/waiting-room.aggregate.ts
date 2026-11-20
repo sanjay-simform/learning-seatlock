@@ -6,6 +6,12 @@ import type {
   WaitingRoomState,
 } from './types.js';
 
+// CONTRACT: `apply` mutates the per-performance queue of the state it is given (O(1) per fact; copying
+// the ticket map per fact made a 20k-ticket restore take ~55s). The host owns its state exclusively;
+// never reuse a state after applying to it. `initial` stays pristine: a performance's first fact
+// copies the top-level map once and creates a FRESH queue, so no fold ever mutates `initial`.
+type MutableQueue = { nextSeq: number; tickets: Record<string, Ticket> };
+
 export const initialWaitingRoomState: WaitingRoomState = { performances: {} };
 
 const emptyQueue: PerformanceQueue = { nextSeq: 1, tickets: {} };
@@ -39,8 +45,9 @@ export function decide(state: WaitingRoomState, input: WaitingRoomInput): Waitin
       return [{ type: 'TicketLeft', performanceId: input.performanceId, ticketId: input.ticketId }];
     }
     case 'AdmitTick': {
-      const lapsed = ticketsWith(q, 'ADMITTED').filter(([, t]) => (t.admittedUntilMs ?? 0) <= input.nowMs);
-      const stillAdmitted = ticketsWith(q, 'ADMITTED').length - lapsed.length;
+      const admittedNow = ticketsWith(q, 'ADMITTED');
+      const lapsed = admittedNow.filter(([, t]) => (t.admittedUntilMs ?? 0) <= input.nowMs);
+      const stillAdmitted = admittedNow.length - lapsed.length;
       const slots = Math.max(0, Math.min(input.batchSize, input.capacity - stillAdmitted));
       const events: WaitingRoomEvent[] = lapsed.map(([ticketId]) => ({
         type: 'AdmissionExpired',
@@ -62,16 +69,13 @@ export function decide(state: WaitingRoomState, input: WaitingRoomInput): Waitin
 }
 
 function withTicket(state: WaitingRoomState, performanceId: string, ticketId: string, ticket: Ticket): WaitingRoomState {
-  const q = state.performances[performanceId] ?? emptyQueue;
-  return {
-    performances: {
-      ...state.performances,
-      [performanceId]: {
-        nextSeq: Math.max(q.nextSeq, ticket.seq + 1),
-        tickets: { ...q.tickets, [ticketId]: ticket },
-      },
-    },
-  };
+  const existing = state.performances[performanceId] as MutableQueue | undefined;
+  if (!existing) {
+    return { performances: { ...state.performances, [performanceId]: { nextSeq: ticket.seq + 1, tickets: { [ticketId]: ticket } } } };
+  }
+  existing.tickets[ticketId] = ticket;
+  existing.nextSeq = Math.max(existing.nextSeq, ticket.seq + 1);
+  return state;
 }
 
 /** Terminal states (LEFT/EXPIRED) never overwrite each other. */

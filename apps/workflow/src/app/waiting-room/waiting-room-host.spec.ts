@@ -63,6 +63,28 @@ describe('WaitingRoomHost', () => {
     expect(host.status().tickets).toEqual({ ADMITTED: 2, WAITING: 1 });
   });
 
+  it('AdmitTick stamps admission with max(tick.nowMs, Date.now())', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000_000);
+      const f = fakePorts([joined('t1', 1), joined('t2', 2)]);
+      const host = new WaitingRoomHost(f.ports, { ...opts, capacity: 1 });
+      await host.restorePartition(P);
+      await host.handleMessage(msg({ ...tickInput, nowMs: 10, capacity: 1 }));
+      const stale = f.appends.flatMap(([, e]) => e).find((e) => e.type === 'TicketAdmitted');
+      expect(stale).toMatchObject({ ticketId: 't1', admittedUntilMs: 1_000_000 + 60_000 });
+
+      const f2 = fakePorts([joined('t1', 1)]);
+      const host2 = new WaitingRoomHost(f2.ports, opts);
+      await host2.restorePartition(P);
+      await host2.handleMessage(msg({ ...tickInput, nowMs: 5_000_000 }));
+      const future = f2.appends.flatMap(([, e]) => e).find((e) => e.type === 'TicketAdmitted');
+      expect(future).toMatchObject({ admittedUntilMs: 5_000_000 + 60_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('message on an unrestored partition throws', async () => {
     const host = new WaitingRoomHost(fakePorts().ports, opts);
     await expect(host.handleMessage(msg(join('t1')))).rejects.toThrow(/not restored/);

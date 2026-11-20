@@ -66,7 +66,7 @@ export function createWaitingRoomProjectionHandler(redis: Redis): (message: Mess
         field,
         value,
       );
-      log.info({ eventType: event.type, ticketId: event.ticketId, applied: applied === 1 }, 'projected (waiting-room)');
+      log.info({ eventType: event.type, performanceId: event.performanceId, applied: applied === 1 }, 'projected (waiting-room)');
     });
   };
 }

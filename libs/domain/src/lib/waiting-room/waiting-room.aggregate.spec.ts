@@ -133,4 +133,10 @@ describe('activePerformances', () => {
     );
     expect(activePerformances(state)).toEqual(['p2']);
   });
+
+  it('folds are independent: a previous given() never leaks into the next', () => {
+    spec.given([joined('a', 1), joined('b', 2)]).when(join('c'));
+    expect(spec.given([joined('x', 1)]).when(join('a'))).toEqual([expect.objectContaining({ ticketId: 'a', seq: 2 })]);
+    expect(waitingRoomMachine.initial.performances).toEqual({});
+  });
 });

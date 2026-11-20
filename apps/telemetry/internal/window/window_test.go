@@ -2,6 +2,7 @@ package window
 
 import (
 	"fmt"
+	"math/rand"
 	"reflect"
 	"testing"
 
@@ -267,4 +268,60 @@ func abs(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+// The runner checkpoints (ResumeOffset(next), ClosedBeforeMs) right after a Drain and restarts with
+// New(closedBefore) + replay from the resume offset. The union of drained windows must equal one
+// uninterrupted run: no window lost, none emitted twice, none changed.
+func TestRestartFromCheckpointEqualsUninterruptedRun(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	kinds := []gen.EventKind{gen.EventKind_VIEW_SEATMAP, gen.EventKind_HOLD_ATTEMPT, gen.EventKind_QUEUE_JOIN, gen.EventKind_PAGE_VIEW}
+	const n = 2000
+	evs := make([]Event, n)
+	for i := range evs {
+		id := fmt.Sprintf("e%d", i)
+		if i > 20 && rng.Intn(20) == 0 {
+			id = fmt.Sprintf("e%d", i-1-rng.Intn(20)) // duplicate of a recent event
+		}
+		evs[i] = Event{
+			Offset: int64(i), EventID: id, SessionID: fmt.Sprintf("s%d", rng.Intn(10)),
+			PerformanceID: fmt.Sprintf("p%d", rng.Intn(3)), Kind: kinds[rng.Intn(4)],
+			TsMs: int64(i*150) + rng.Int63n(12_000), // out of order; some beyond the lateness bound (late-dropped)
+		}
+	}
+	feed := func(e *Engine, from, to int) []Closed {
+		var out []Closed
+		for i := from; i < to; i++ {
+			e.Add(evs[i], wall)
+			if i%37 == 0 {
+				out = append(out, e.Drain()...)
+			}
+		}
+		return append(out, e.Drain()...)
+	}
+	finish := func(e *Engine) []Closed {
+		e.Advance(wall+1_000_000, 1)
+		return e.Drain()
+	}
+
+	ref := New(0)
+	want := append(feed(ref, 0, n), finish(ref)...)
+	if len(want) < 25 {
+		t.Fatalf("stream too small to be meaningful: %d windows", len(want))
+	}
+
+	for _, cut := range []int{1, 100, 777, 1000, 1500, n - 1} {
+		first := New(0)
+		got := feed(first, 0, cut)
+		resume, cb := first.ResumeOffset(int64(cut)), first.ClosedBeforeMs()
+		if resume > int64(cut) {
+			t.Fatalf("cut %d: resume %d beyond next offset", cut, resume)
+		}
+		second := New(cb)
+		got = append(got, feed(second, int(resume), n)...)
+		got = append(got, finish(second)...)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("cut %d (resume %d, closedBefore %d): restarted run differs\n got %v\nwant %v", cut, resume, cb, starts(got), starts(want))
+		}
+	}
 }

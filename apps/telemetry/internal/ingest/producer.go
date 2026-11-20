@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	topicPartitions = 3
+	TopicPartitions = 3 // partition count EnsureTopic creates; producers and the rollup runner use it too
 	topicRetention  = "3600000"
 )
 
@@ -27,7 +27,7 @@ func NewClient(brokers []string) (*kgo.Client, error) {
 // EnsureTopic creates the topic if missing; create-only, never alters an existing one.
 func EnsureTopic(ctx context.Context, cl *kgo.Client, topic string) error {
 	retention := topicRetention
-	resp, err := kadm.NewClient(cl).CreateTopic(ctx, topicPartitions, 1, map[string]*string{"retention.ms": &retention}, topic)
+	resp, err := kadm.NewClient(cl).CreateTopic(ctx, TopicPartitions, 1, map[string]*string{"retention.ms": &retention}, topic)
 	if err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
 		return fmt.Errorf("create topic %s: %w", topic, err)
 	}

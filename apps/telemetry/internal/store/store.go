@@ -19,7 +19,7 @@ import (
 //go:embed migrations/001_init.sql
 var migration string
 
-var schemaRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+var schemaRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 // pgIdent quotes a validated identifier (schema names cannot be bind parameters).
 func pgIdent(s string) string { return `"` + s + `"` }
@@ -31,13 +31,16 @@ type RollupRow struct {
 	Count, DistinctSessions int64
 }
 
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool   *pgxpool.Pool
+	schema string
+}
 
 // Open creates the schema if needed, applies the migration idempotently, and pins every
 // pooled connection's search_path to it.
 func Open(ctx context.Context, url, schema string) (*Store, error) {
 	if !schemaRe.MatchString(schema) {
-		return nil, fmt.Errorf("invalid schema name %q", schema)
+		return nil, fmt.Errorf("invalid schema name %q (want ^[a-z_][a-z0-9_]{0,62}$)", schema)
 	}
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -62,7 +65,7 @@ func Open(ctx context.Context, url, schema string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: pool, schema: schema}, nil
 }
 
 func (s *Store) Close() { s.pool.Close() }

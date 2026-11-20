@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,18 +72,49 @@ func TestFlushIsIdempotent(t *testing.T) {
 }
 
 func TestFlushIsAtomic(t *testing.T) {
-	s := newStore(t)
-	// Fail mid-tx: a NUL byte in a text value is rejected by Postgres after the rollup insert succeeded.
-	bad := closed(10_000, "p1", 5, "s\x00bad")
-	if err := s.Flush(context.Background(), 0, []window.Closed{bad}, 1, 1); err == nil {
-		t.Fatal("expected error")
+	s, ctx := newStore(t), context.Background()
+	// Server-side failure on the LAST statement (progress upsert), after rollups and scores were written.
+	if _, err := s.pool.Exec(ctx, "ALTER TABLE telemetry_progress ADD CONSTRAINT lim CHECK (resume_offset < 1000)"); err != nil {
+		t.Fatal(err)
 	}
-	rows, err := s.Rollups(context.Background(), "p1", 0, 100_000)
+	if err := s.Flush(ctx, 0, []window.Closed{closed(10_000, "p1", 5, "s1")}, 5000, 1); err == nil {
+		t.Fatal("expected check violation")
+	}
+	rows, err := s.Rollups(ctx, "p1", 0, 100_000)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("rollups leaked: %+v %v", rows, err)
 	}
-	if _, _, found, _ := s.Progress(context.Background(), 0); found {
-		t.Fatal("progress leaked")
+	if _, _, _, found, _ := s.BotScore(ctx, "s1"); found {
+		t.Fatal("bot score leaked")
+	}
+}
+
+func TestOpenTwiceSameSchema(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	s2, err := Open(ctx, os.Getenv("POSTGRES_URL"), s.schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2.Close()
+}
+
+func TestFlushEmptyPersistsProgress(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	if err := s.Flush(ctx, 2, nil, 77, 5_000); err != nil {
+		t.Fatal(err)
+	}
+	off, cb, found, err := s.Progress(ctx, 2)
+	if err != nil || !found || off != 77 || cb != 5_000 {
+		t.Fatalf("progress %d %d %v %v", off, cb, found, err)
+	}
+}
+
+func TestOpenRejectsBadSchema(t *testing.T) {
+	long := "a" + strings.Repeat("b", 63) // 64 chars
+	for _, name := range []string{long, "Bad", "a-b", ""} {
+		if _, err := Open(context.Background(), os.Getenv("POSTGRES_URL"), name); err == nil {
+			t.Fatalf("schema %q accepted", name)
+		}
 	}
 }
 

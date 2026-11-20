@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Waiting-room messages. Commands are inputs to the workflow service's waiting-room host
+// (imperative); events are past-tense facts it emits. All carry performance_id (partition key).
+// Field numbers are append-only (see .claude/rules/event-sourcing.md).
+
+// ---- waiting-room commands ----
+
+message JoinQueue {
+  string performance_id = 1;
+  string ticket_id = 2;
+  int64 now_ms = 3;
+}
+
+message LeaveQueue {
+  string performance_id = 1;
+  string ticket_id = 2;
+}
+
+// Periodic admission pass: admit up to batch_size waiting tickets while admitted < capacity.
+message AdmitTick {
+  string performance_id = 1;
+  int64 now_ms = 2;
+  int32 capacity = 3;
+  int32 batch_size = 4;
+  int64 admission_ttl_ms = 5;
+}
+
+// ---- waiting-room events ----
+
+message QueueJoined {
+  string performance_id = 1;
+  string ticket_id = 2;
+  int32 seq = 3;
+  int64 joined_at_ms = 4;
+}
+
+message TicketAdmitted {
+  string performance_id = 1;
+  string ticket_id = 2;
+  int32 seq = 3;
+  int64 admitted_until_ms = 4;
+}
+
+message TicketLeft {
+  string performance_id = 1;
+  string ticket_id = 2;
+}
+
+message AdmissionExpired {
+  string performance_id = 1;
+  string ticket_id = 2;
+}

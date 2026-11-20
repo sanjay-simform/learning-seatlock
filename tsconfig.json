@@ -41,6 +41,9 @@
     },
     {
       "path": "./libs/checkout-codec"
+    },
+    {
+      "path": "./libs/waiting-room-codec"
     }
   ],
   "compilerOptions": {}

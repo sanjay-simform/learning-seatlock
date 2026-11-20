@@ -143,3 +143,19 @@ func TestRollupsRangeFilter(t *testing.T) {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
 }
+
+// Sessions are keyed (and partitioned) by sessionId, so each partition's distinct sessions are disjoint:
+// two partitions' rows for the same window/performance/kind must sum, not overwrite each other.
+func TestRollupsSumAcrossPartitions(t *testing.T) {
+	s, ctx := newStore(t), context.Background()
+	if err := s.Flush(ctx, 0, []window.Closed{closed(10_000, "p1", 3, "a")}, 1, 20_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Flush(ctx, 1, []window.Closed{closed(10_000, "p1", 4, "b", "c")}, 1, 20_000); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.Rollups(ctx, "p1", 0, 100_000)
+	if err != nil || len(rows) != 1 || rows[0].Count != 7 || rows[0].DistinctSessions != 3 {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+}

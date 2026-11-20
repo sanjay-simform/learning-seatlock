@@ -94,10 +94,10 @@ func (s *Store) Flush(ctx context.Context, partition int32, closed []window.Clos
 	b := &pgx.Batch{}
 	for _, c := range closed {
 		for _, r := range c.Rollups {
-			b.Queue(`INSERT INTO telemetry_rollups (window_start_ms, performance_id, kind, count, distinct_sessions)
-VALUES ($1,$2,$3,$4,$5)
-ON CONFLICT (window_start_ms, performance_id, kind) DO UPDATE SET count=EXCLUDED.count, distinct_sessions=EXCLUDED.distinct_sessions`,
-				c.StartMs, r.PerformanceID, int32(r.Kind), r.Count, r.DistinctSessions)
+			b.Queue(`INSERT INTO telemetry_rollups (partition, window_start_ms, performance_id, kind, count, distinct_sessions)
+VALUES ($1,$2,$3,$4,$5,$6)
+ON CONFLICT (window_start_ms, performance_id, kind, partition) DO UPDATE SET count=EXCLUDED.count, distinct_sessions=EXCLUDED.distinct_sessions`,
+				partition, c.StartMs, r.PerformanceID, int32(r.Kind), r.Count, r.DistinctSessions)
 		}
 		for _, ss := range c.Sessions {
 			score, reasons := botrules.Score(ss, window.WindowMs)
@@ -143,10 +143,12 @@ WHERE session_id=$1 ORDER BY window_start_ms DESC LIMIT 1`, sessionID).Scan(&sco
 	return score, reasons, windowStartMs, true, nil
 }
 
-// Rollups returns rows with fromMs <= window_start_ms < toMs for a performance, ascending.
+// Rollups returns rows with fromMs <= window_start_ms < toMs for a performance, ascending, summed over partitions
+// (exact for distinct_sessions too: a session lives on one partition).
 func (s *Store) Rollups(ctx context.Context, performanceID string, fromMs, toMs int64) ([]RollupRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT window_start_ms, performance_id, kind, count, distinct_sessions FROM telemetry_rollups
-WHERE performance_id=$1 AND window_start_ms >= $2 AND window_start_ms < $3 ORDER BY window_start_ms, kind`, performanceID, fromMs, toMs)
+	rows, err := s.pool.Query(ctx, `SELECT window_start_ms, performance_id, kind, SUM(count)::bigint, SUM(distinct_sessions)::bigint
+FROM telemetry_rollups WHERE performance_id=$1 AND window_start_ms >= $2 AND window_start_ms < $3
+GROUP BY window_start_ms, performance_id, kind ORDER BY window_start_ms, kind`, performanceID, fromMs, toMs)
 	if err != nil {
 		return nil, fmt.Errorf("query rollups: %w", err)
 	}

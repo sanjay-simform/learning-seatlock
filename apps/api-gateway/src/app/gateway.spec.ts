@@ -77,7 +77,7 @@ describe('CommandProducerService.sendSagaCommand', () => {
 describe('SeatsController.holdSeats', () => {
   const run = async (perf: string, key?: string) => {
     const { emitted, svc } = fakeProducer();
-    const c = new SeatsController(svc, {} as SeatmapQueryService);
+    const c = new SeatsController(svc, {} as SeatmapQueryService, { enabled: false });
     const res = await c.holdSeats(perf, { seatIds: ['A-1'] }, key);
     const idem = idempotencyKeyForHoldSeats(unpackEnvelope(emitted[0]!.msg.value));
     return { res, topic: emitted[0]!.topic, idem };
@@ -111,7 +111,7 @@ describe('GET seatmap', () => {
     const query = Object.assign(Object.create(SeatmapQueryService.prototype), {
       redis: { hgetall: async () => hash },
     }) as SeatmapQueryService;
-    const res = await new SeatsController(fakeProducer().svc, query).getSeatMap('perf-1');
+    const res = await new SeatsController(fakeProducer().svc, query, { enabled: false }).getSeatMap('perf-1');
     expect(res.seats).toEqual([{ seatId: 'A-1', section: 's', priceTierId: 't', status: 'HELD' }]);
     expect(JSON.stringify(res)).not.toContain('secret-hold');
   });

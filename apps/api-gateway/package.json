@@ -86,6 +86,7 @@
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
     "@seatlock/seat-map-codec": "workspace:*",
+    "@seatlock/waiting-room-codec": "workspace:*",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "kafkajs": "^2.2.4",

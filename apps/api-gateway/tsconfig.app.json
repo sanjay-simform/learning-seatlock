@@ -24,6 +24,9 @@
       "path": "../../libs/checkout-codec/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/waiting-room-codec/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/contracts/tsconfig.lib.json"
     },
     {

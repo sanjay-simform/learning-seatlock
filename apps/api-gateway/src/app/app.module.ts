@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
+import { ADMISSION_GATE, readAdmissionGate } from './admission-token.js';
 import { COMMAND_KAFKA_CLIENT, CommandProducerService } from './command-producer.service.js';
 import { OrderQueryService } from './order-query.service.js';
 import { OrdersController } from './orders.controller.js';
+import { QueueController } from './queue.controller.js';
+import { QueueQueryService } from './queue-query.service.js';
 import { SeatmapQueryService } from './seatmap-query.service.js';
 import { SeatsController } from './seats.controller.js';
 
@@ -24,7 +27,7 @@ import { SeatsController } from './seats.controller.js';
       },
     ]),
   ],
-  controllers: [SeatsController, OrdersController],
-  providers: [CommandProducerService, SeatmapQueryService, OrderQueryService],
+  controllers: [SeatsController, OrdersController, QueueController],
+  providers: [CommandProducerService, SeatmapQueryService, OrderQueryService, QueueQueryService, { provide: ADMISSION_GATE, useValue: readAdmissionGate(process.env) }],
 })
 export class AppModule {}

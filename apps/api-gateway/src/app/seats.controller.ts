@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Inject, Param, Post, UnauthorizedException } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { newId, runWithCorrelation } from '@seatlock/logging';
+import { ADMISSION_GATE, verifyAdmissionToken, type AdmissionGate } from './admission-token.js';
 import { CommandProducerService } from './command-producer.service.js';
 import { mintHold } from './hold-id.js';
 import { HoldSeatsDto } from './hold-seats.dto.js';
@@ -28,6 +29,7 @@ export class SeatsController {
   constructor(
     private readonly commands: CommandProducerService,
     private readonly seatmap: SeatmapQueryService,
+    @Inject(ADMISSION_GATE) private readonly gate: AdmissionGate,
   ) {}
 
   @Get(':id/seatmap')
@@ -45,12 +47,18 @@ export class SeatsController {
   })
   @ApiParam({ name: 'id' })
   @ApiHeader({ name: 'Idempotency-Key', required: false, description: 'Retry key (<=200 chars): same key -> same holdId, duplicate dropped' })
+  @ApiHeader({ name: 'X-Admission-Token', required: false, description: 'Required when the waiting room is enabled' })
   @ApiResponse({ status: 202, description: 'Command accepted for processing; outcome via WebSocket' })
+  @ApiResponse({ status: 401, description: 'Waiting room enabled and admission token missing/invalid/expired' })
   async holdSeats(
     @Param('id', new ParseSafeIdPipe()) performanceId: string,
     @Body() body: HoldSeatsDto,
     @Headers('idempotency-key') idempotencyHeader?: string,
+    @Headers('x-admission-token') admissionToken?: string,
   ) {
+    if (this.gate.enabled && !verifyAdmissionToken(this.gate.secret, performanceId, admissionToken ?? '', Date.now())) {
+      throw new UnauthorizedException('valid X-Admission-Token required');
+    }
     if (idempotencyHeader !== undefined && (idempotencyHeader.length === 0 || idempotencyHeader.length > 200)) {
       throw new BadRequestException('Idempotency-Key must be 1..200 chars');
     }

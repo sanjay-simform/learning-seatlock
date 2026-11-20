@@ -110,6 +110,20 @@ describe('waiting room: apply is set-not-accumulate', () => {
   });
 });
 
+describe('waiting room: terminal tickets are never overwritten by stale facts', () => {
+  const status = (evs: WaitingRoomEvent[]) =>
+    evs.reduce(waitingRoomMachine.apply, waitingRoomMachine.initial).performances[P]?.tickets['a']?.status;
+  const base = [joined('a', 1), admitted('a', 1, 9)];
+  it('a late TicketAdmitted does not revive LEFT or EXPIRED', () => {
+    expect(status([...base, left('a'), admitted('a', 1, 9)])).toBe('LEFT');
+    expect(status([...base, expired('a'), admitted('a', 1, 9)])).toBe('EXPIRED');
+  });
+  it('LEFT and EXPIRED do not overwrite each other', () => {
+    expect(status([...base, expired('a'), left('a')])).toBe('EXPIRED');
+    expect(status([...base, left('a'), expired('a')])).toBe('LEFT');
+  });
+});
+
 describe('activePerformances', () => {
   it('lists performances with a WAITING or ADMITTED ticket', () => {
     const other = (ticketId: string): WaitingRoomEvent => ({ ...joined(ticketId, 1), performanceId: 'p2' });

@@ -74,6 +74,9 @@ function withTicket(state: WaitingRoomState, performanceId: string, ticketId: st
   };
 }
 
+/** Terminal states (LEFT/EXPIRED) never overwrite each other. */
+const live = (t: Ticket | undefined): t is Ticket => t?.status === 'WAITING' || t?.status === 'ADMITTED';
+
 /** Total fold: facts already happened. Sets state, never accumulates, so a duplicated fact is harmless. */
 export function apply(state: WaitingRoomState, event: WaitingRoomEvent): WaitingRoomState {
   const { performanceId, ticketId } = event;
@@ -82,15 +85,16 @@ export function apply(state: WaitingRoomState, event: WaitingRoomEvent): Waiting
     case 'QueueJoined':
       return prev ? state : withTicket(state, performanceId, ticketId, { status: 'WAITING', seq: event.seq });
     case 'TicketAdmitted':
+      if (prev && prev.status !== 'WAITING') return state; // duplicate/stale: never revive a terminal ticket
       return withTicket(state, performanceId, ticketId, {
         status: 'ADMITTED',
         seq: event.seq,
         admittedUntilMs: event.admittedUntilMs,
       });
     case 'TicketLeft':
-      return prev ? withTicket(state, performanceId, ticketId, { ...prev, status: 'LEFT' }) : state;
+      return live(prev) ? withTicket(state, performanceId, ticketId, { ...prev, status: 'LEFT' }) : state;
     case 'AdmissionExpired':
-      return prev ? withTicket(state, performanceId, ticketId, { ...prev, status: 'EXPIRED' }) : state;
+      return live(prev) ? withTicket(state, performanceId, ticketId, { ...prev, status: 'EXPIRED' }) : state;
   }
 }
 

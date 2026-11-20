@@ -154,12 +154,12 @@ route and log without deserializing the payload.
 
 - **Waiting-room consumer groups**: `seatlock.workflow.waiting-room` (`PartitionedCommandConsumer` over waiting-room-commands.v1; restore replays waiting-room.v1),
   `seatlock.projector.waiting-room-redis` (waiting-room.v1 -> `wr:*`), and realtime-gateway's existing `seatlock.realtime-gateway.seatmap-server`
-  now also subscribes waiting-room.v1 (one group, both topics; `fromBeginning: true`, so a group reset replays every fact as pushes, and the topic must
-  exist before it starts — start workflow first, which runs `ensureTopics`).
+  now also subscribes waiting-room.v1 (one group, both topics; `fromBeginning: true`, so a group reset replays every fact as pushes; realtime-gateway runs
+  `ensureTopics` at startup, so start order no longer matters).
 - **No decision-group headers on waiting-room facts** (unlike saga): every fact is an independently valid transition, so a crash mid-append
   leaves a consistent prefix and the redelivered command is re-decided from the folded state.
-- **Tick = host-local interval, not a Kafka input source.** The host sends `AdmitTick` per active performance to its OWN commands topic (explicit
-  `partitionForKey`) so it is serialized with joins/leaves by the partition owner. `nowMs` is stamped at send time (stale after a restart/backlog). Every
+- **Tick = host-local interval, not a Kafka input source.** The host sends `AdmitTick` per active performance to its OWN commands topic (the
+  owned partition number) so it is serialized with joins/leaves by the partition owner. `nowMs` is stamped at send time; the host handles it as `max(nowMs, Date.now())`. Every
   waiting-room-commands/waiting-room produce MUST pass an explicit partition; no producer idempotence/fencing (apply is set-not-accumulate).
 
 ## Consumer rules

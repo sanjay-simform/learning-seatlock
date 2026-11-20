@@ -195,16 +195,18 @@ Findings (review or running; none by typecheck):
 1. Review: `apply` revived/overwrote terminal tickets (a duplicate `TicketAdmitted` after LEFT/EXPIRED, a LEFT over EXPIRED). Fixed: terminal-state guards, set-not-accumulate.
 2. Nx caches the live test targets: a plain re-run of an unchanged `pnpm nx test workflow` replays cached output and proves nothing (runs 2-3 of the first e2e attempt were cache hits). Use `--skip-nx-cache` / `NX_SKIP_NX_CACHE=true`.
 3. `buf breaking --against '../.git#branch=master'` run from `proto/` fails ("imported file does not exist"): the repo's proto root is the `proto/` subdir, so the ref needs `,subdir=proto`. (`main` does not exist locally; `./x check` falls back to master.)
-4. Tick `nowMs` is stamped when the tick is sent, not when handled: ticks queued in the commands topic while the host is down admit with stale clocks (token near/past expiry; capacity and FIFO unaffected; GET refuses expired tokens).
+4. Tick `nowMs` is stamped when the tick is sent, not when handled: a tick left in the commands topic across a workflow restart admitted tickets with already-lapsed `admittedUntilMs` (users admitted but instantly expired; capacity and FIFO unaffected). Fixed in the final review wave: the host uses `max(tick.nowMs, Date.now())` (domain stays pure; host unit spec with fake timers).
 5. Pairs preflight: an e2e criterion importing api-gateway code (apps never import apps) -> the e2e asserts Redis `wr:ticket` ADMITTED instead; the token is covered by api-gateway unit specs.
 6. The e2e projector joins the shared seatmap-postgres/seatmap-redis/orders-redis groups (pre-existing saga e2e pattern; port-3002 guard): a SIGKILLed test projector lingers ~6s in them if a live projector runs.
+7. Final whole-branch review: `apply` copied the whole ticket map per fact, so a fold was O(N^2) (measured 5k tickets 2.9s, 20k 55s; a 50k burst could not restore within the ~300s rebalance timeout). Fixed by in-place mutation of the host-owned queue (20k-fact fold now ~13ms; contract documented in the aggregate and `event-sourcing.md`).
+8. realtime-gateway started before workflow would let the broker auto-create `seatlock.waiting-room.v1` (or events.v1) with defaults (1 partition, 7d). Fixed: realtime-gateway calls `ensureTopics` before connecting its consumer (its webpack config already externalised `@confluentinc/kafka-javascript`; build verified).
+9. The projector logged `ticketId` (a bearer capability: it fetches the admission token) per fact; now logs `performanceId`. No other waiting-room log/error line prints a ticketId.
 
 OPEN, parked (not fixed):
 - No producer fencing on `waiting-room.v1`; restore replays from 0, no snapshots.
 - No per-IP/user rate limits; token not bound to a client and valid until `untilMs` after LEFT/EXPIRED; admitted-idle users hold a slot until TTL.
-- Terminal tickets kept forever in host state and Redis (memory, O(N) tick/health scan, no TTL on terminal hashes).
-- Stale tick `nowMs` (above); fix = stamp at handling time.
-- k6 `onsale.js` not run; no app-boot/HTTP test for the new gateway DI/routes; realtime-gateway has no live socket test and `fromBeginning` replays the topic on group reset (start workflow first so the topic exists).
+- Terminal tickets kept forever in host state and Redis (memory grows per ticket, a tick is O(tickets of that performance), no TTL on terminal hashes).
+- k6 `onsale.js` not run; no app-boot/HTTP test for the new gateway DI/routes; realtime-gateway has no live socket test and `fromBeginning` replays the topic on group reset.
 - Minors: no numeric range guards in the codec decode; Lua `rank[cur]` throws on an unknown status; `verify` accepts leading zeros / 16-digit `untilMs`; GET returns `admittedUntilMs` for LEFT/EXPIRED.
 - Earlier phases' items unchanged.
 

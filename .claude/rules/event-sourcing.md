@@ -117,7 +117,12 @@ single writer per partition (commands on `waiting-room-commands.v1`, facts on `w
 - `JoinQueue` of a known ticket -> `[]`; else `seq = nextSeq` (FIFO). `LeaveQueue` only WAITING/ADMITTED -> `TicketLeft` (frees an admitted slot).
 - `AdmitTick`: expire first (ADMITTED with `admittedUntilMs <= nowMs`, ascending seq), then admit the lowest-seq WAITING tickets, slots =
   `max(0, min(batchSize, capacity - stillAdmitted))`; `admittedUntilMs = nowMs + admissionTtlMs`. At capacity / unknown performance -> `[]`.
-- Terminal tickets (LEFT/EXPIRED) are kept (a re-join with the same ticketId stays a no-op; seq never reused). Cost: memory + O(N) tick scan.
+- Terminal tickets (LEFT/EXPIRED) are kept (a re-join with the same ticketId stays a no-op; seq never reused). Cost: memory grows per ticket; a tick is O(tickets of that performance) per interval.
+- `apply` MUTATES the state it is given (the performance's queue, in place): O(1) per fact, so restore/join folds are linear (20k facts: ~55s
+  copy-per-fact -> ~13ms). The host owns its state exclusively; pass a fresh state per fold (`initial` stays pristine: a performance's first fact
+  copies the top-level map and creates a fresh queue). Never reuse a state after applying to it.
+- The host takes `max(tick.nowMs, Date.now())` for `AdmitTick`, so a stale tick left in the commands topic across a restart cannot admit with
+  already-lapsed `admittedUntilMs`; `decide` stays pure.
 - `apply` sets, never accumulates, with terminal-state guards: a duplicate/stale `TicketAdmitted` never revives a terminal ticket, LEFT/EXPIRED never
   overwrite each other (review caught the unguarded version).
 - Restore = replay `waiting-room.v1` partition from 0 (no snapshots), folding every fact. Time is host clock in the command (`nowMs`), never read in `decide`.

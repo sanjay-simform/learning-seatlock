@@ -175,7 +175,10 @@ describe('hold expiry end to end', () => {
     await waitFor(() => health(WORKFLOW_PORT), 120_000, 'workflow health');
     // Fresh group replays all of events.v1 (re-arming historical TTL holds); let it settle
     // so later timersArmed readings reflect only this test's holds.
-    await waitWorkflowCaughtUp(120_000);
+    // ponytail: replay time grows with every e2e run (events.v1 has infinite retention and the real
+    // seat-writer can only write to it, so this spec cannot get a private topic). 300s fits ~20k
+    // events; the real fix is a per-run events topic (seat-writer override) or pruning test data.
+    await waitWorkflowCaughtUp(300_000);
     console.info(`[expiry spec] workflow up + caught up in ${Date.now() - t}ms`);
 
     for (const performanceId of [perfA, perfB]) {
@@ -233,5 +236,5 @@ describe('hold expiry end to end', () => {
 
     // h2 (600s TTL) is still held: nothing in this run expired it.
     expect(eventsFor(perfA).filter(isType('HoldExpired', h2))).toHaveLength(0);
-  }, 400_000);
+  }, 600_000);
 });

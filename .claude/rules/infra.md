@@ -52,6 +52,11 @@ Key vars: `KAFKA_BROKERS`, `POSTGRES_URL`, `REDIS_URL`, `RABBITMQ_URL`, `JWT_PRI
 `PAYMENT_TIMEOUT_MS` (workflow saga: ms a PSP charge attempt may go unanswered; default 10000, 100..600000),
 `SEAT_PROFILE`, `LOG_DIR`.
 
+Waiting room (Phase 6): `WAITING_ROOM_ENABLED` (api-gateway; `true`|`false`, default `false`, anything else aborts startup; when `true`,
+`POST /holds` needs a valid `X-Admission-Token`). `ADMISSION_SECRET` (api-gateway HMAC key; required and >= 32 chars only when enabled; leave empty
+otherwise, never committed, never logged). Workflow host: `ADMISSION_TICK_MS` (1000, 50..60000), `ADMISSION_BATCH` (10, 1..1000: max admits per tick),
+`ADMISSION_CAPACITY` (100, 1..100000: max concurrently ADMITTED per performance), `ADMISSION_TTL_MS` (120000, 1000..3600000: admission lifetime).
+
 `NOTIFICATION_DRIVER`: only `log` is implemented — `workflow` aborts startup on anything else.
 `smtp`/`fcm` are future; their credentials will be user-supplied and only read when selected.
 Tests and normal dev run on `log` and need no credentials.

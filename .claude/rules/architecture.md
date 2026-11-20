@@ -62,11 +62,11 @@ Costs, accepted deliberately:
 
 | Service | Writes | Reads | Never |
 |---|---|---|---|
-| `api-gateway` | commands topic, `saga-commands.v1` (`StartCheckout`) | read models | seat state, event topic |
+| `api-gateway` | commands topic, `saga-commands.v1` (`StartCheckout`), `waiting-room-commands.v1` (join/leave) | read models (incl. `wr:*` queue state) | seat state, event topic |
 | `seat-writer` | events topic, snapshot topic | commands topic | Postgres, Redis, HTTP |
-| `projector` | Postgres, Redis | events topic, `saga.v1` (orders-redis group) | commands, business decisions |
-| `workflow` | commands topic, `saga.v1` + `saga-commands.v1`, RabbitMQ | events topic, `saga.v1` (restore), `saga-commands.v1` | seat state directly |
-| `realtime-gateway` | Redis (adapter only) | events topic | any business logic |
+| `projector` | Postgres, Redis | events topic, `saga.v1` (orders-redis group), `waiting-room.v1` (waiting-room-redis group) | commands, business decisions |
+| `workflow` | commands topic, `saga.v1` + `saga-commands.v1`, `waiting-room.v1` + `waiting-room-commands.v1` (tick), RabbitMQ | events topic, `saga.v1` (restore), `saga-commands.v1`, `waiting-room-commands.v1`, `waiting-room.v1` (restore) | seat state directly |
+| `realtime-gateway` | Redis (adapter only) | events topic, `waiting-room.v1` | any business logic |
 | `telemetry` (Go) | telemetry topic, Postgres rollups | telemetry topic | domain topics |
 
 `realtime-gateway` holding business logic is the most likely drift. It only translates events → rooms.

@@ -106,6 +106,22 @@ keyed by orderId). Hosted by `workflow` (`apps/workflow/src/app/saga/`), a state
   at the PSP), so a `NOT_CHARGED` arriving afterwards is ignored. Either arrival order ends REFUNDED.
 - Producer has no idempotence and no fencing: `apply` must stay set-not-accumulate so a duplicated fact is harmless.
 
+## Waiting room
+
+Pure machine `waitingRoomMachine` in `libs/domain/src/lib/waiting-room` (same `{initial, decide, apply}` contract; state = performances ->
+`{nextSeq, tickets}`, ticket = `{status, seq, admittedUntilMs?}`). Hosted by `workflow` (`apps/workflow/src/app/waiting-room/`), a stateful
+single writer per partition (commands on `waiting-room-commands.v1`, facts on `waiting-room.v1`, same partition).
+
+- Inputs: `JoinQueue`, `LeaveQueue`, `AdmitTick { performanceId, nowMs, capacity, batchSize, admissionTtlMs }`. Facts: `QueueJoined {seq, joinedAtMs}`,
+  `TicketAdmitted {seq, admittedUntilMs}`, `TicketLeft`, `AdmissionExpired`. No effects; tokens are minted by api-gateway from the read model.
+- `JoinQueue` of a known ticket -> `[]`; else `seq = nextSeq` (FIFO). `LeaveQueue` only WAITING/ADMITTED -> `TicketLeft` (frees an admitted slot).
+- `AdmitTick`: expire first (ADMITTED with `admittedUntilMs <= nowMs`, ascending seq), then admit the lowest-seq WAITING tickets, slots =
+  `max(0, min(batchSize, capacity - stillAdmitted))`; `admittedUntilMs = nowMs + admissionTtlMs`. At capacity / unknown performance -> `[]`.
+- Terminal tickets (LEFT/EXPIRED) are kept (a re-join with the same ticketId stays a no-op; seq never reused). Cost: memory + O(N) tick scan.
+- `apply` sets, never accumulates, with terminal-state guards: a duplicate/stale `TicketAdmitted` never revives a terminal ticket, LEFT/EXPIRED never
+  overwrite each other (review caught the unguarded version).
+- Restore = replay `waiting-room.v1` partition from 0 (no snapshots), folding every fact. Time is host clock in the command (`nowMs`), never read in `decide`.
+
 ## Idempotency
 
 - Commands carry a client-supplied `idempotencyKey`. The writer keeps a bounded LRU of recent keys

@@ -10,7 +10,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 3 | Read side | Multiple projections | checkpoints, rebuild-from-zero, Redis vs Postgres projections, lag measurement | **done** — lag measurement, independent Postgres/Redis consumer groups, proven rebuild-from-zero. `./x replay <group>` convenience CLI deferred (not blocking) |
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | **done — e2e + full-stack smoke passing** (`./x check` green, 31 tasks) — `WorkQueue` (topology/retry/DLQ), `workflow` service, hold TTL + `ExpireHold`, `./x dlq`; e2e expiry test passing |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | **done — e2e passing** (`./x check` green, 35 tasks; saga e2e 11 scenarios, 3 consecutive passes ~140s) — pure checkout machine, saga host in `workflow`, mock PSP, `ConfirmReservation`/`CancelPerformance`, orders API + order read model |
-| 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | not started |
+| 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | **done — e2e passing** (`./x check` green, 39 tasks uncached; waiting-room e2e 4 scenarios, 3 consecutive uncached passes ~53s) — pure waiting-room machine, `WaitingRoomHost` in `workflow`, `wr:*` projection, queue routes + HMAC admission token gate, realtime push; k6 `onsale.js` written, not run |
 | 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | not started |
 | 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | not started |
 | 9 | Scale + chaos | Proof | k6 profiles, failure injection, benchmark write-ups | not started |
@@ -181,6 +181,33 @@ OPEN, parked (not fixed):
 - A stuck-refund resume reuses the `PAYMENT_UNKNOWN` refundId. A real PSP caching responses by idempotency key could replay an earlier `NOT_CHARGED`, leaving the order REFUNDING until restart (the mock never caches `NOT_CHARGED`). Before a real PSP: emit `RefundRequested(LATE_PAYMENT)` (fresh refundId) from the stuck branch, or key refunds per attempt.
 - Phase 4's (A), (D), restore-rejection, `ensureTopics`, `EventConsumer.stop()` and the Phase 2 k6 proof are unchanged.
 
+## Phase 6 — closing notes
+
+Spec: `docs/superpowers/specs/2026-11-20-phase6-waiting-room-design.md`; plan: `docs/superpowers/plans/2026-11-20-phase6-waiting-room.md`.
+Built task-by-task with an independent review after each.
+
+Verified: `./x check` green, 39 tasks (lint + typecheck + test, 15 projects, `NX_SKIP_NX_CACHE=true`, 8m17s). Waiting-room e2e
+(`apps/workflow/test/waiting-room.e2e.spec.ts`, real workflow + projector, run-scoped topics): FIFO + backpressure, admission expiry,
+workflow SIGKILL mid-queue (duplicate join rejected after restore), frozen read model + projection rebuild from zero; 3 consecutive uncached
+passes 52.6/53.0/52.8s. Full workflow target (saga e2e included) 76 tests pass. `buf lint` clean; `buf breaking` clean vs master.
+
+Findings (review or running; none by typecheck):
+1. Review: `apply` revived/overwrote terminal tickets (a duplicate `TicketAdmitted` after LEFT/EXPIRED, a LEFT over EXPIRED). Fixed: terminal-state guards, set-not-accumulate.
+2. Nx caches the live test targets: a plain re-run of an unchanged `pnpm nx test workflow` replays cached output and proves nothing (runs 2-3 of the first e2e attempt were cache hits). Use `--skip-nx-cache` / `NX_SKIP_NX_CACHE=true`.
+3. `buf breaking --against '../.git#branch=master'` run from `proto/` fails ("imported file does not exist"): the repo's proto root is the `proto/` subdir, so the ref needs `,subdir=proto`. (`main` does not exist locally; `./x check` falls back to master.)
+4. Tick `nowMs` is stamped when the tick is sent, not when handled: ticks queued in the commands topic while the host is down admit with stale clocks (token near/past expiry; capacity and FIFO unaffected; GET refuses expired tokens).
+5. Pairs preflight: an e2e criterion importing api-gateway code (apps never import apps) -> the e2e asserts Redis `wr:ticket` ADMITTED instead; the token is covered by api-gateway unit specs.
+6. The e2e projector joins the shared seatmap-postgres/seatmap-redis/orders-redis groups (pre-existing saga e2e pattern; port-3002 guard): a SIGKILLed test projector lingers ~6s in them if a live projector runs.
+
+OPEN, parked (not fixed):
+- No producer fencing on `waiting-room.v1`; restore replays from 0, no snapshots.
+- No per-IP/user rate limits; token not bound to a client and valid until `untilMs` after LEFT/EXPIRED; admitted-idle users hold a slot until TTL.
+- Terminal tickets kept forever in host state and Redis (memory, O(N) tick/health scan, no TTL on terminal hashes).
+- Stale tick `nowMs` (above); fix = stamp at handling time.
+- k6 `onsale.js` not run; no app-boot/HTTP test for the new gateway DI/routes; realtime-gateway has no live socket test and `fromBeginning` replays the topic on group reset (start workflow first so the topic exists).
+- Minors: no numeric range guards in the codec decode; Lua `rank[cur]` throws on an unknown status; `verify` accepts leading zeros / 16-digit `untilMs`; GET returns `admittedUntilMs` for LEFT/EXPIRED.
+- Earlier phases' items unchanged.
+
 ## Results log
 
 ### Phase 2 — k6 oversell proof
@@ -191,3 +218,10 @@ OPEN, parked (not fixed):
 - A seeded performance with seat `A-1`
 
 Once run, record: VUs attempted, SeatsHeld count (must be exactly 1), rejections, p95 latency percentile.
+
+### Phase 6 — waiting room (measured; tick 100ms, batch 3, capacity 5, TTL 3s, one host)
+
+- 50 sequential joins produced in 333-373ms; 50 tickets admitted, each leaving right after admission, in 4.7-5.0s from the first join (~10 tickets/s: slot turnover = tick + leave round-trip).
+- Workflow READY (all 6 waiting-room partitions) ~6.3s after SIGKILL (bounded by the 6s session timeout); cold start 8.6-11.1s.
+- Projection rebuild from zero, 83 `wr:*` keys, ~8.4s including projector process start.
+- `tools/k6/onsale.js` created but NOT RUN (k6 unavailable), like the oversell proof. Needs api-gateway with `WAITING_ROOM_ENABLED=true` + `ADMISSION_SECRET`, seat-writer, projector, workflow, and a seeded performance. Record: join->token p95, admitted count vs capacity.

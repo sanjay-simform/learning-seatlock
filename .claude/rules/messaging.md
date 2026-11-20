@@ -24,6 +24,8 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.telemetry.v1` | `sessionId` | 3 (dev) | 1h |
 | `seatlock.saga.v1` | `performanceId` | 6 (dev) | infinite — checkout saga facts (workflow-written, decision-group headers) |
 | `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `RefundGaveUp`); `CancelPerformance` goes to `commands.v1` (seat-writer) |
+| `seatlock.waiting-room-commands.v1` | `performanceId` | 6 (dev) | 7d — waiting-room inputs (`JoinQueue`, `LeaveQueue` from api-gateway; `AdmitTick` from the workflow host's own timer) |
+| `seatlock.waiting-room.v1` | `performanceId` | 6 (dev) | infinite — waiting-room facts (`QueueJoined`, `TicketAdmitted`, `TicketLeft`, `AdmissionExpired`; workflow-written, restore source) |
 
 Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
 commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the
@@ -149,6 +151,16 @@ route and log without deserializing the payload.
   unsafe: the old replay skips `ReservationConfirmed` / `PerformanceCancelled`, so SOLD seats come back as
   HELD, expire and can be resold (oversell). Do not roll it back without restoring from a snapshot taken
   after the new statuses are handled, or re-seeding.
+
+- **Waiting-room consumer groups**: `seatlock.workflow.waiting-room` (`PartitionedCommandConsumer` over waiting-room-commands.v1; restore replays waiting-room.v1),
+  `seatlock.projector.waiting-room-redis` (waiting-room.v1 -> `wr:*`), and realtime-gateway's existing `seatlock.realtime-gateway.seatmap-server`
+  now also subscribes waiting-room.v1 (one group, both topics; `fromBeginning: true`, so a group reset replays every fact as pushes, and the topic must
+  exist before it starts — start workflow first, which runs `ensureTopics`).
+- **No decision-group headers on waiting-room facts** (unlike saga): every fact is an independently valid transition, so a crash mid-append
+  leaves a consistent prefix and the redelivered command is re-decided from the folded state.
+- **Tick = host-local interval, not a Kafka input source.** The host sends `AdmitTick` per active performance to its OWN commands topic (explicit
+  `partitionForKey`) so it is serialized with joins/leaves by the partition owner. `nowMs` is stamped at send time (stale after a restart/backlog). Every
+  waiting-room-commands/waiting-room produce MUST pass an explicit partition; no producer idempotence/fencing (apply is set-not-accumulate).
 
 ## Consumer rules
 

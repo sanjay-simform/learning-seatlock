@@ -26,7 +26,7 @@ One atomic Lua script per fact with a status-rank guard (WAITING < ADMITTED < LE
 facts never regress a ticket or overwrite a terminal status. Spec runs against live Redis. `WaitingRoomCodecError` rethrown.
 
 ## Test overrides
-`PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC`, `PROJECTOR_WAITING_ROOM_TOPIC` (private topics for integration tests).
+`PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC`, `PROJECTOR_WAITING_ROOM_TOPIC` (private topics for integration tests), `PROJECTOR_WAITING_ROOM_GROUP_PURPOSE` (default `waiting-room-redis`; run-scoped group so a rebuild test never resets the shared one).
 `main.ts` calls `ensureTopics` so a missing saga topic never breaks subscribe.
 
 ## Gotchas

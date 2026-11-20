@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"reflect"
@@ -135,10 +136,14 @@ func TestGetRollups(t *testing.T) {
 
 	const day = 24 * 60 * 60 * 1000
 	for name, req := range map[string]*gen.GetRollupsRequest{
-		"empty perf": {PerformanceId: "", FromMs: 0, ToMs: 1000},
-		"to==from":   {PerformanceId: "perf1", FromMs: 5, ToMs: 5},
-		"to<from":    {PerformanceId: "perf1", FromMs: 10, ToMs: 5},
-		">24h":       {PerformanceId: "perf1", FromMs: 0, ToMs: day + 1},
+		"empty perf":              {PerformanceId: "", FromMs: 0, ToMs: 1000},
+		"to==from":                {PerformanceId: "perf1", FromMs: 5, ToMs: 5},
+		"to<from":                 {PerformanceId: "perf1", FromMs: 10, ToMs: 5},
+		">24h":                    {PerformanceId: "perf1", FromMs: 0, ToMs: day + 1},
+		"overflow wraps negative": {PerformanceId: "perf1", FromMs: -9e18, ToMs: 9e18},
+		"negative from":           {PerformanceId: "perf1", FromMs: -1, ToMs: 5},
+		"to=MaxInt64":             {PerformanceId: "perf1", FromMs: 0, ToMs: math.MaxInt64},
+		"from near MaxInt64":      {PerformanceId: "perf1", FromMs: math.MaxInt64 - 10, ToMs: math.MaxInt64},
 	} {
 		_, err := c.GetRollups(ctx, req)
 		if status.Code(err) != codes.InvalidArgument {

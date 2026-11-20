@@ -43,6 +43,8 @@ func (s *Server) GetRollups(ctx context.Context, req *gen.GetRollupsRequest) (*g
 	switch {
 	case req.GetPerformanceId() == "":
 		return nil, status.Error(codes.InvalidArgument, "performance_id is required")
+	case req.GetFromMs() < 0: // epoch ms is never negative; also makes the subtraction below overflow-free (to > from >= 0)
+		return nil, status.Error(codes.InvalidArgument, "from_ms must be >= 0")
 	case req.GetToMs() <= req.GetFromMs():
 		return nil, status.Error(codes.InvalidArgument, "to_ms must be greater than from_ms")
 	case req.GetToMs()-req.GetFromMs() > maxRangeMs:

@@ -30,3 +30,5 @@ vitest.config.*.timestamp*
 out
 
 vite.config.*.timestamp*
+# agent scratch workspaces
+.superpowers/

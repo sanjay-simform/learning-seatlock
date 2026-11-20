@@ -1,0 +1,42 @@
+{
+  "name": "@seatlock/telemetry",
+  "version": "0.0.1",
+  "private": true,
+  "nx": {
+    "targets": {
+      "build": {
+        "executor": "nx:run-commands",
+        "cache": true,
+        "inputs": ["{projectRoot}/**/*.go", "{projectRoot}/go.mod", "{projectRoot}/go.sum"],
+        "outputs": ["{projectRoot}/bin"],
+        "options": { "cwd": "apps/telemetry", "command": "go build -o bin/telemetry ./cmd/telemetry" }
+      },
+      "serve": {
+        "executor": "nx:run-commands",
+        "continuous": true,
+        "options": { "cwd": "apps/telemetry", "command": "go run ./cmd/telemetry" }
+      },
+      "lint": {
+        "executor": "nx:run-commands",
+        "cache": true,
+        "inputs": ["{projectRoot}/**/*.go", "{projectRoot}/go.mod"],
+        "options": {
+          "cwd": "apps/telemetry",
+          "command": "test -z \"$(gofmt -l .)\" && go vet ./..."
+        }
+      },
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "cache": true,
+        "inputs": ["{projectRoot}/**/*.go", "{projectRoot}/go.mod", "{projectRoot}/go.sum"],
+        "options": { "cwd": "apps/telemetry", "command": "go build ./..." }
+      },
+      "test": {
+        "executor": "nx:run-commands",
+        "parallelism": false,
+        "options": { "cwd": "apps/telemetry", "command": "go test ./..." }
+      }
+    },
+    "tags": ["type:app"]
+  }
+}

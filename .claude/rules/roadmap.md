@@ -11,7 +11,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | **done — e2e + full-stack smoke passing** (`./x check` green, 31 tasks) — `WorkQueue` (topology/retry/DLQ), `workflow` service, hold TTL + `ExpireHold`, `./x dlq`; e2e expiry test passing |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | **done — e2e passing** (`./x check` green, 35 tasks; saga e2e 11 scenarios, 3 consecutive passes ~140s) — pure checkout machine, saga host in `workflow`, mock PSP, `ConfirmReservation`/`CancelPerformance`, orders API + order read model |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | **done — e2e passing** (`./x check` green, 39 tasks uncached; waiting-room e2e 4 scenarios, 3 consecutive uncached passes ~53s) — pure waiting-room machine, `WaitingRoomHost` in `workflow`, `wr:*` projection, queue routes + HMAC admission token gate, realtime push; k6 `onsale.js` written, not run |
-| 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | not started |
+| 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | **done** (`./x check` green, uncached, 16 projects, 11m1s via `NX_SKIP_NX_CACHE=true`, 42 tasks) — `apps/telemetry` (ingest -> `seatlock.telemetry.v1` -> event-time windows -> Postgres rollups + bot scores, checkpoint in the same tx, no consumer group), gRPC `TelemetryQuery`, api-gateway `GET /api/sessions/:sessionId/bot-score`, Go loadgen vs Node baseline (see Results log); k6 `firehose.js` replaced by the loadgen |
 | 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | not started |
 | 9 | Scale + chaos | Proof | k6 profiles, failure injection, benchmark write-ups | not started |
 
@@ -210,6 +210,34 @@ OPEN, parked (not fixed):
 - Minors: no numeric range guards in the codec decode; Lua `rank[cur]` throws on an unknown status; `verify` accepts leading zeros / 16-digit `untilMs`; GET returns `admittedUntilMs` for LEFT/EXPIRED.
 - Earlier phases' items unchanged.
 
+## Phase 7 — closing notes
+
+Spec: `docs/superpowers/specs/2026-11-20-phase7-telemetry-design.md`; plan: `docs/superpowers/plans/2026-11-20-phase7-telemetry.md`.
+Built task-by-task with an independent review after each. Assistant calls made after the user said "go ahead" (no per-decision questions): see decisions.md #37.
+
+Verified: `./x check` green, uncached, 16 projects, 11m1s via `NX_SKIP_NX_CACHE=true` (42 tasks). Go live integration specs (`apps/telemetry/test`, `internal/store`): rollups vs known stream, restart mid-stream (no double count / no partial overwrite),
+rebuild from the log identical, resume below log start fails loudly, duplicate record counted once, idle flush, checkpoint advances past late/unknown records, atomic flush. Benchmark: Results log below.
+
+Findings (review or running; none by typecheck):
+1. Task 6 (running): `telemetry_rollups` PK without the source partition made two partitions flushing the same window overwrite each other. Fixed: partition in the PK, `Store.Rollups` SUMs over partitions (exact: a session lives on one partition).
+2. Final review: a late-only idle partition left a stale checkpoint, which would brick a restart once retention passed it. Fixed (records that open no window still advance the checkpoint) + test.
+3. Review: int64 overflow bypassed the 24h range guard in gRPC `GetRollups`. Fixed (`from_ms < 0` rejected before the range check) + test.
+4. franz-go's `NoResetOffset` is per client, so `rollup.Run` builds its own consumer client (out-of-range = error, never a fallback).
+5. Review: ingest did one `ProduceSync` per event (500 round trips per batch); now one batched `ProduceSync`.
+6. pgx/kadm latest need Go 1.25+ and `GOTOOLCHAIN=auto` silently bumps `go.mod`. Pinned (franz-go 1.19.5, kadm 1.16.0, pgx 5.7.5, grpc 1.73.0; protoc-gen-go v1.36.6, protoc-gen-go-grpc v1.5.1), `GOTOOLCHAIN=local` for `go get`.
+7. A gRPC dial to `localhost:<port>` timed out on this machine while `127.0.0.1` worked (not root-caused); `TELEMETRY_GRPC_URL` defaults to `127.0.0.1:50051`.
+8. Benchmark honesty corrections (review): per-core and RSS figures corrected, producer-default and rollup-work asymmetries disclosed (Results log).
+9. Kafka transactions not used: checkpoint atomicity comes from the Postgres tx, so the Phase 5 transaction blocker does not apply here.
+
+OPEN, parked (not fixed):
+- Single instance, no producer fencing; idle flush is wall-clock dependent (a replay can differ after one).
+- 1h retention: rollups older than 1h cannot be rebuilt; a restart whose checkpoint is outside the log fails loudly. A topic recreated and already past the checkpoint resumes mid-log silently.
+- Ingest + gRPC unauthenticated, plaintext, all interfaces, no rate limit (bot scores can be pushed under a victim sessionId); `X-Forwarded-For` spoofable; `ipHash` unsalted = pseudonymous only.
+- No TTL on `telemetry_rollups`/`telemetry_bot_scores`; `./x lag` cannot see telemetry.
+- Ingest session-id charset allows a leading `_`/`-` that the gateway SAFE_ID rejects (bot-score route 400s for those).
+- No Nest app-boot / real grpc-js client test for the gateway route; Node baseline not typechecked; k6 `firehose.js` replaced by the Go loadgen (k6 unavailable; oversell + onsale k6 still not run).
+- Earlier phases' items unchanged.
+
 ## Results log
 
 ### Phase 2 — k6 oversell proof
@@ -227,3 +255,41 @@ Once run, record: VUs attempted, SeatsHeld count (must be exactly 1), rejections
 - Workflow READY (all 6 waiting-room partitions) ~6.3s after SIGKILL (bounded by the 6s session timeout); cold start 8.6-11.1s.
 - Projection rebuild from zero, 83 `wr:*` keys, ~8.4s including projector process start.
 - `tools/k6/onsale.js` created but NOT RUN (k6 unavailable), like the oversell proof. Needs api-gateway with `WAITING_ROOM_ENABLED=true` + `ADMISSION_SECRET`, seat-writer, projector, workflow, and a seeded performance. Record: join->token p95, admitted count vs capacity.
+
+### Phase 7 — telemetry ingest benchmark (Go vs Node)
+
+Same endpoint (`POST /v1/events`), same validation rules, same envelope, one 50-event batch per HTTP request, explicit partitions (3), acks=all. Go hands the whole batch to one `ProduceSync` call; Node has no batch API and issues 50 `producer.send` calls (one per event) in a `Promise.all` per request.
+Go = `apps/telemetry` (franz-go, `ProduceSync` per batch); Node = `tools/scripts/src/bench-node-ingest.ts` (plain `node:http` + `libs/messaging` `KafkaProducer`, one produce per event in a `Promise.all`; NOT a Nest service).
+Load = `apps/telemetry/cmd/loadgen`: 64 connections, batch 50, 30s, 2000 sessions (50 bots), 3 runs each, run-scoped topics/schemas, median reported.
+Reproduce: `set -a; eval "$(rg '^(KAFKA_BROKERS|POSTGRES_URL)=' .env.example)"; set +a; tools/scripts/bench-ingest.sh go <runid>` and `... node <runid>` (needs infra up, ports 3005/50051/3006 free; delete `seatlock.telemetry.bench.*` topics and `t_bench_*` schemas after).
+
+Asymmetries (read before the numbers):
+- The Go process also runs `rollup.Run` (Kafka consumer of the same topic + Postgres windowing/upserts) and the gRPC server; Node only ingests. Go's CPU, RSS and Kafka load include rollup work Node never does, so the comparison understates Go's ingest-only efficiency.
+- Producer defaults differ and neither side sets them (checked in franz-go 1.19.5 `kgo/config.go` and the bundled librdkafka `CONFIGURATION.md`): linger 0 (franz-go) vs 5ms (librdkafka `linger.ms`); franz-go compresses with snappy by default (preference `[snappy, none]`) while librdkafka's default is none; franz-go is idempotent by default (librdkafka `enable.idempotence=false`). Go therefore pays snappy CPU that Node does not.
+
+Machine caveat: 12 logical cores (`nproc`), 15.6GB RAM total (~6GB budgeted for this project), shared with Compose infra (Kafka/Postgres/Redis/RabbitMQ) and the load generator itself, which runs on the same host and competes for CPU. Single-node Kafka, replication 1. CPU% = delta of /proc utime+stime per second (100% = one core), RSS via `ps`. Numbers are for relative comparison on this box only.
+
+| Metric (median of 3) | Go | Node |
+|---|---|---|
+| events/s accepted | 360,090 | 43,907 |
+| request p50 / p95 / p99 (ms) | 6.64 / 16.09 / 23.37 | 69.86 / 101.41 / 142.90 |
+| server CPU avg | ~645% (6.5 cores) | ~139% (1.4 cores: event loop plus librdkafka native threads) |
+| server RSS avg / peak | 760 MB / 1,165 MB (per-run peaks 1,142-1,232) | 328 MB / 336 MB |
+| errors | 0 | 0 |
+
+Raw (`loadgen -json` + sampler; Go runs, then Node runs):
+
+```
+go   run=1 requests=218681 accepted=10934050 eventsPerSec=364419 p50=6.57 p95=16.09 p99=23.37 cpuAvgPct=645 rssPeakMB=1232 rssAvgMB=778
+go   run=2 requests=216090 accepted=10804500 eventsPerSec=360090 p50=6.64 p95=16.07 p99=24.01 cpuAvgPct=647 rssPeakMB=1142 rssAvgMB=760
+go   run=3 requests=212857 accepted=10642850 eventsPerSec=354674 p50=6.79 p95=16.13 p99=23.14 cpuAvgPct=639 rssPeakMB=1165 rssAvgMB=720
+node run=1 requests=26550  accepted=1327500  eventsPerSec=44216  p50=69.63 p95=102.85 p99=142.90 cpuAvgPct=139 rssPeakMB=334 rssAvgMB=328
+node run=2 requests=26330  accepted=1316500  eventsPerSec=43863  p50=69.86 p95=100.73 p99=160.50 cpuAvgPct=139 rssPeakMB=336 rssAvgMB=328
+node run=3 requests=26357  accepted=1317850  eventsPerSec=43907  p50=70.26 p95=101.41 p99=139.79 cpuAvgPct=139 rssPeakMB=336 rssAvgMB=329
+```
+
+Findings:
+- Go ~8.2x throughput, ~6x lower p95 here. Go used ~6.45 cores to Node's ~1.39 (measured CPU, same basis throughout): per measured core Go is 360,090/6.45 = ~55.8k vs 43,907/1.39 = ~31.6k ev/s, ~1.77x per core, despite Go also doing rollup work and snappy compression (see Asymmetries). Node was not clustered (a single event loop plus librdkafka threads), so a fair "Node scaled out" comparison needs `cluster` workers; not done. Node used ~2.3x less RAM; Go's RSS (~0.7-1.2GB) is dominated by franz-go produce buffering at this rate plus rollup state, not leaks (each run is a separate process).
+- Not equivalent in two small ways: Node sets `occurredAtMs` to receive time and omits `ipHash` (no per-request sha256); both favour Node slightly.
+- Bot verification (Go, 15s run, 50 bots among 2000 sessions, then waited for window close): `GetBotScore` for bot-0/1/25/49 = score 100, reasons HIGH_RATE + HOLD_WITHOUT_VIEW + UNIFORM_TIMING. Human sessions scored 50 (HIGH_RATE only): at benchmark speed every session gets ~180 ev/s, so the "human" half is not human-like; rules behave as specified, the loadgen cannot throttle per session without losing throughput.
+- Each Go run ingested ~10.8M events into a 3-partition 1h-retention topic (~3GB wire); topics and schemas were dropped afterwards.

@@ -1,0 +1,107 @@
+[
+  {
+    "key": "",
+    "partitions": 3,
+    "partition": 1
+  },
+  {
+    "key": "",
+    "partitions": 6,
+    "partition": 1
+  },
+  {
+    "key": "s-1",
+    "partitions": 6,
+    "partition": 0
+  },
+  {
+    "key": "a",
+    "partitions": 6,
+    "partition": 4
+  },
+  {
+    "key": "perf-123",
+    "partitions": 3,
+    "partition": 0
+  },
+  {
+    "key": "perf-123",
+    "partitions": 6,
+    "partition": 3
+  },
+  {
+    "key": "perf-1",
+    "partitions": 3,
+    "partition": 1
+  },
+  {
+    "key": "perf-1",
+    "partitions": 6,
+    "partition": 4
+  },
+  {
+    "key": "a-very-long-performance-id-string",
+    "partitions": 6,
+    "partition": 3
+  },
+  {
+    "key": "0191e4a8-7c3b-7d2e-9a41-5b6c7d8e9f01",
+    "partitions": 3,
+    "partition": 2
+  },
+  {
+    "key": "0191e4a8-7c3b-7d2e-9a41-5b6c7d8e9f01",
+    "partitions": 6,
+    "partition": 2
+  },
+  {
+    "key": "é",
+    "partitions": 6,
+    "partition": 4
+  },
+  {
+    "key": "日本語",
+    "partitions": 6,
+    "partition": 4
+  },
+  {
+    "key": "😀",
+    "partitions": 3,
+    "partition": 2
+  },
+  {
+    "key": "😀",
+    "partitions": 6,
+    "partition": 2
+  },
+  {
+    "key": "perf-😀-é",
+    "partitions": 6,
+    "partition": 4
+  },
+  {
+    "key": "x::y",
+    "partitions": 3,
+    "partition": 1
+  },
+  {
+    "key": "x::y",
+    "partitions": 6,
+    "partition": 4
+  },
+  {
+    "key": "session-42",
+    "partitions": 3,
+    "partition": 0
+  },
+  {
+    "key": "session-42",
+    "partitions": 6,
+    "partition": 0
+  },
+  {
+    "key": "ñandú",
+    "partitions": 6,
+    "partition": 5
+  }
+]

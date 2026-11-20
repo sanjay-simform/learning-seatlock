@@ -10,6 +10,7 @@ REST + OpenAPI (`/api`, docs `/api/docs`). Produces commands to Kafka; reads Red
 - `POST /performances/:id/queue` -> 202 `{ticketId, correlationId}` (server-minted ticketId; `JoinQueue` to `waiting-room-commands.v1`)
 - `GET  /performances/:id/queue/:ticketId` -> `{ticketId, status, position?, admittedUntilMs?, admissionToken?}` from Redis (`wr:ticket:*`, `wr:*:queue` ZRANK+1 while WAITING); 404 unknown; `admissionToken` only while ADMITTED + unexpired and the gate is enabled (no secret otherwise)
 - `DELETE /performances/:id/queue/:ticketId` -> 202 `LeaveQueue`
+- `GET  /sessions/:sessionId/bot-score` -> `{sessionId, score, reasons, windowStartMs}` via gRPC to telemetry (`TELEMETRY_GRPC_URL`, default `127.0.0.1:50051`, 2s deadline; the one documented sync hop). 404 `found=false`; 503 UNAVAILABLE/deadline; 400 INVALID_ARGUMENT; 502 other. **Unauthenticated** (no admin auth yet). Client = `@grpc/grpc-js` + generated `@seatlock/contracts` descriptor (no proto-loader); channel is lazy, gateway boots with telemetry down.
 - `GET  /orders/:orderId` -> Redis hash `order:<id>` (status, performanceId, holdId, updatedAtMs; projector-written); 404 if empty
 
 ## Rules

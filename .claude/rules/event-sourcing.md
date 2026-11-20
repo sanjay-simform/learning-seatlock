@@ -127,6 +127,13 @@ single writer per partition (commands on `waiting-room-commands.v1`, facts on `w
   overwrite each other (review caught the unguarded version).
 - Restore = replay `waiting-room.v1` partition from 0 (no snapshots), folding every fact. Time is host clock in the command (`nowMs`), never read in `decide`.
 
+## Telemetry windows (not an event-sourced aggregate)
+
+`apps/telemetry` derives rollups + bot scores from `seatlock.telemetry.v1`; no `decide`/`apply` contract, no snapshots.
+- Tumbling 10s windows by event time (`occurredAtMs`), watermark per partition = max event ts seen - 5s lateness; a window closes when the watermark reaches its end, or after 25s idle without accepted events (wall clock, so a replay can differ after an idle flush). Records for an already-closed window are dropped as late but still advance the checkpoint.
+- Closing windows flush in ONE Postgres tx: rollups + bot scores + `telemetry_progress` checkpoint. That atomicity is why there is no Kafka consumer group. Upserts SET, never ADD, so a redelivered record or re-flush is harmless.
+- Rebuild = fresh `TELEMETRY_PG_SCHEMA` (or cleared tables) + replay from log start; only the last 1h exists (topic retention), older rollups are not re-derivable.
+
 ## Idempotency
 
 - Commands carry a client-supplied `idempotencyKey`. The writer keeps a bounded LRU of recent keys

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { partitionForKey } from './partition-key.js';
 
@@ -26,5 +27,13 @@ describe('partitionForKey', () => {
     for (const count of counts) {
       expect(count).toBeGreaterThan(50);
     }
+  });
+
+  it('matches the golden vectors shared with the Go port', () => {
+    const vectors = JSON.parse(
+      readFileSync(new URL('./partition-key.golden.json', import.meta.url), 'utf8'),
+    ) as { key: string; partitions: number; partition: number }[];
+    expect(vectors.length).toBeGreaterThanOrEqual(12);
+    for (const v of vectors) expect(partitionForKey(v.key, v.partitions)).toBe(v.partition);
   });
 });

@@ -1,0 +1,18 @@
+version: v2
+inputs:
+  - directory: .
+    paths:
+      - seatlock/v1/telemetry.proto
+      - seatlock/v1/envelope.proto
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/seatlock/telemetry/internal/gen
+plugins:
+  - local: protoc-gen-go
+    out: ../apps/telemetry/internal/gen
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: ../apps/telemetry/internal/gen
+    opt: paths=source_relative

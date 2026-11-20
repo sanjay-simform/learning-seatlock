@@ -40,6 +40,7 @@ Every row was chosen by the user. Do not revisit without asking. `~` = deliberat
 | 34 | Context map | Live `ripwire`, no cached map | Committed map.xml (goes stale, model trusts it anyway) |
 | 35 | Git | `git init`, no CI | GitHub Actions, remote + PR workflow |
 | 36 | Sequencing | Thin slice first, written plan + user approval per phase | Bottom-up by topic, infra-first |
+| 37 | Go telemetry checkpointing & gateway gRPC client (assistant call, Phase 7, unreviewed by user: made after the user said "go ahead") | Postgres-transactional checkpoint (`telemetry_progress` written with the rollups), no Kafka consumer group; api-gateway calls telemetry via grpc-js + the generated descriptor; single telemetry instance | Consumer group + offset commit (not atomic with the rollup write: double count or loss on crash), Kafka transactions (blocked on the Compose broker, see messaging.md), Nest gRPC transport / proto-loader (runtime .proto loading, hand-written types), connectrpc (grpc-js is the standard HTTP/2 client and already an optional peer of `@nestjs/microservices`), multi-instance with fencing (not needed yet) |
 
 ## Known trade-offs accepted
 

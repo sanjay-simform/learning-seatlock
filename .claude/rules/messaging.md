@@ -21,7 +21,7 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.commands.v1` | `performanceId` | 6 (dev) | 7d |
 | `seatlock.events.v1` | `performanceId` | 6 (dev) | infinite (source of truth) |
 | `seatlock.snapshots.v1` | `performanceId:partition` | 6 (dev) | **compacted** |
-| `seatlock.telemetry.v1` | `sessionId` | 3 (dev) | 1h |
+| `seatlock.telemetry.v1` | `sessionId` | 3 (dev) | 1h — created by the Go ingest's `EnsureTopic` (create-only), not `libs/messaging` `topicSpecs`; written only by `apps/telemetry` |
 | `seatlock.saga.v1` | `performanceId` | 6 (dev) | infinite — checkout saga facts (workflow-written, decision-group headers) |
 | `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `RefundGaveUp`); `CancelPerformance` goes to `commands.v1` (seat-writer) |
 | `seatlock.waiting-room-commands.v1` | `performanceId` | 6 (dev) | 7d — waiting-room inputs (`JoinQueue`, `LeaveQueue` from api-gateway; `AdmitTick` from the workflow host's own timer) |
@@ -161,6 +161,11 @@ route and log without deserializing the payload.
 - **Tick = host-local interval, not a Kafka input source.** The host sends `AdmitTick` per active performance to its OWN commands topic (the
   owned partition number) so it is serialized with joins/leaves by the partition owner. `nowMs` is stamped at send time; the host handles it as `max(nowMs, Date.now())`. Every
   waiting-room-commands/waiting-room produce MUST pass an explicit partition; no producer idempotence/fencing (apply is set-not-accumulate).
+
+- **Telemetry has NO consumer group.** `apps/telemetry` consumes partitions directly from `telemetry_progress(partition, resume_offset, closed_before_ms)`, written in the same Postgres tx as the rollups/scores, so `./x lag` cannot see it. Single instance, no fencing.
+- **Go producer (franz-go 1.19.5) defaults differ from librdkafka**: idempotent, snappy, linger 0 (librdkafka: not idempotent, no compression, `linger.ms` 5). Neither side sets them; it matters when comparing Go vs Node throughput. Every telemetry produce passes an explicit partition: FNV-1a parity with TS `partitionForKey`, golden vectors shared in `libs/messaging/src/lib/partition-key.golden.json` (tested on both sides).
+- Ingest envelopes set `causationId` = `eventId` (no cause upstream of the browser event).
+- **Go deps/toolchain**: Go 1.24.5; pgx >= 5.13 / kadm >= 1.20 need Go 1.25+ and `GOTOOLCHAIN=auto` silently rewrites `go.mod`. Deps are pinned; use `GOTOOLCHAIN=local` for `go get` (see `apps/telemetry/CLAUDE.md`).
 
 ## Consumer rules
 

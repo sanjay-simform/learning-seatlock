@@ -18,3 +18,13 @@ export function seatMapRedisKey(performanceId: string): string {
 export function orderRedisKey(orderId: string): string {
   return `order:${orderId}`;
 }
+
+/** Waiting-room queue (a ZSet: member = ticketId, score = seq; WAITING tickets only). */
+export function waitingRoomQueueKey(performanceId: string): string {
+  return `wr:${performanceId}:queue`;
+}
+
+/** Waiting-room ticket (a Hash: status, seq, joinedAtMs | admittedUntilMs). */
+export function waitingRoomTicketKey(performanceId: string, ticketId: string): string {
+  return `wr:ticket:${performanceId}:${ticketId}`;
+}

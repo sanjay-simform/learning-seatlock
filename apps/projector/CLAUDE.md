@@ -8,6 +8,7 @@ Read-model consumers. Writes Postgres + Redis; never commands, never business de
 | `seatlock.projector.seatmap-postgres` | events.v1 | seat rows |
 | `seatlock.projector.seatmap-redis` | events.v1 | seat-map hash |
 | `seatlock.projector.orders-redis` | saga.v1 | `order:<orderId>` hash (status, performanceId, holdId, updatedAtMs) |
+| `seatlock.projector.waiting-room-redis` | waiting-room.v1 | zset `wr:<perf>:queue` (WAITING, score seq) + hash `wr:ticket:<perf>:<ticket>` |
 
 Each is droppable/rebuildable alone (`deleteConsumerGroup` + restart). See
 `docs/specs/phase-3-independent-projections.md`.
@@ -20,8 +21,12 @@ lifecycle (FAILED -> PAID -> REFUNDING is legal for a late payment). `updatedAtM
 The hash may transiently reflect a partial saga decision group (only divergent case: `PaymentSucceeded` without its
 `RefundRequested` LATE_PAYMENT) until the saga host re-decides it.
 
+## Waiting-room projection (`waiting-room-projection.ts`)
+One atomic Lua script per fact with a status-rank guard (WAITING < ADMITTED < LEFT/EXPIRED): duplicates and stale
+facts never regress a ticket or overwrite a terminal status. Spec runs against live Redis. `WaitingRoomCodecError` rethrown.
+
 ## Test overrides
-`PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC` (private topics for integration tests).
+`PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC`, `PROJECTOR_WAITING_ROOM_TOPIC` (private topics for integration tests).
 `main.ts` calls `ensureTopics` so a missing saga topic never breaks subscribe.
 
 ## Gotchas

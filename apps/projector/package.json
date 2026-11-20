@@ -89,7 +89,8 @@
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
     "@seatlock/persistence": "workspace:*",
-    "@seatlock/seat-map-codec": "workspace:*"
+    "@seatlock/seat-map-codec": "workspace:*",
+    "@seatlock/waiting-room-codec": "workspace:*"
   },
   "devDependencies": {
     "@nestjs/testing": "^11.0.0",

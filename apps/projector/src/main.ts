@@ -1,4 +1,4 @@
-// Three independent Kafka consumer groups (seatmap-postgres/-redis, orders-redis), one per read model, so either can be
+// Four independent Kafka consumer groups (seatmap-postgres/-redis, orders-redis, waiting-room-redis), one per read model, so either can be
 // dropped and rebuilt without touching the other -- see
 // docs/specs/phase-3-independent-projections.md. Deliberately NOT Nest's Kafka
 // transport: connectMicroservice() binds every @EventPattern handler in the
@@ -8,11 +8,12 @@
 
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { EVENTS_TOPIC, EventConsumer, SAGA_TOPIC, consumerGroup, createRedisClient, ensureTopics } from '@seatlock/messaging';
+import { EVENTS_TOPIC, EventConsumer, SAGA_TOPIC, WAITING_ROOM_TOPIC, consumerGroup, createRedisClient, ensureTopics } from '@seatlock/messaging';
 import { createDataSource, seatProjectionRepository } from '@seatlock/persistence';
 import { AppModule } from './app/app.module.js';
 import { createPostgresProjectionHandler } from './app/postgres-projection.js';
 import { createOrdersProjectionHandler } from './app/orders-projection.js';
+import { createWaitingRoomProjectionHandler } from './app/waiting-room-projection.js';
 import { createRedisProjectionHandler } from './app/redis-projection.js';
 
 async function bootstrap() {
@@ -51,13 +52,20 @@ async function bootstrap() {
     topic: sagaTopic,
     onMessage: createOrdersProjectionHandler(redis),
   });
-  await Promise.all([postgresConsumer.start(), redisConsumer.start(), ordersConsumer.start()]);
-  Logger.log(`projector consuming ${topic} + ${sagaTopic} from ${brokers} on three independent groups`);
+  const waitingRoomTopic = process.env['PROJECTOR_WAITING_ROOM_TOPIC'] ?? WAITING_ROOM_TOPIC;
+  const waitingRoomConsumer = new EventConsumer({
+    brokers,
+    groupId: consumerGroup('projector', 'waiting-room-redis'),
+    topic: waitingRoomTopic,
+    onMessage: createWaitingRoomProjectionHandler(redis),
+  });
+  await Promise.all([postgresConsumer.start(), redisConsumer.start(), ordersConsumer.start(), waitingRoomConsumer.start()]);
+  Logger.log(`projector consuming ${topic} + ${sagaTopic} + ${waitingRoomTopic} from ${brokers} on four independent groups`);
 
   const app = await NestFactory.create(AppModule);
 
   const shutdown = async () => {
-    await Promise.all([postgresConsumer.stop(), redisConsumer.stop(), ordersConsumer.stop(), dataSource.destroy()]);
+    await Promise.all([postgresConsumer.stop(), redisConsumer.stop(), ordersConsumer.stop(), waitingRoomConsumer.stop(), dataSource.destroy()]);
     redis.disconnect();
     process.exit(0);
   };

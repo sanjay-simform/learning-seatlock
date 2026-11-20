@@ -12,3 +12,7 @@ export {
 export * from './lib/checkout/checkout.machine.js';
 // testing/machine-spec.ts is deliberately not re-exported here — it's a spec-only
 // helper, imported by relative path from *.spec.ts files, not part of the runtime API.
+export * from './lib/waiting-room/types.js';
+// decide/apply are reached via waitingRoomMachine (bare names would clash with seat-map's).
+export { activePerformances, initialWaitingRoomState } from './lib/waiting-room/waiting-room.aggregate.js';
+export * from './lib/waiting-room/waiting-room.machine.js';

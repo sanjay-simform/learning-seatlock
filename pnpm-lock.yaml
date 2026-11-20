@@ -398,6 +398,8 @@ importers:
         specifier: workspace:*
         version: link:../../libs/contracts
 
+  apps/telemetry: {}
+
   apps/web:
     dependencies:
       '@radix-ui/react-slot':

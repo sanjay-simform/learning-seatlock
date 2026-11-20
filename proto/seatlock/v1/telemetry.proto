@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+enum EventKind {
+  // Unprefixed value names are the agreed wire/Go contract (Phase 7 plan).
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  EVENT_KIND_UNSPECIFIED = 0;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  VIEW_SEATMAP = 1;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  HOLD_ATTEMPT = 2;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  QUEUE_JOIN = 3;
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  PAGE_VIEW = 4;
+}
+
+message TelemetryEvent {
+  string session_id = 1;
+  string performance_id = 2;
+  EventKind kind = 3;
+  int64 ts_ms = 4;
+  string user_agent = 5;
+  string ip_hash = 6;
+}
+
+message GetBotScoreRequest {
+  string session_id = 1;
+}
+
+message GetBotScoreResponse {
+  bool found = 1;
+  int32 score = 2;
+  repeated string reasons = 3;
+  int64 window_start_ms = 4;
+}
+
+message GetRollupsRequest {
+  string performance_id = 1;
+  int64 from_ms = 2;
+  int64 to_ms = 3;
+}
+
+message Rollup {
+  int64 window_start_ms = 1;
+  EventKind kind = 2;
+  int64 count = 3;
+  int64 distinct_sessions = 4;
+}
+
+message GetRollupsResponse {
+  repeated Rollup rollups = 1;
+}
+
+// buf:lint:ignore SERVICE_SUFFIX
+service TelemetryQuery {
+  rpc GetBotScore(GetBotScoreRequest) returns (GetBotScoreResponse);
+  rpc GetRollups(GetRollupsRequest) returns (GetRollupsResponse);
+}

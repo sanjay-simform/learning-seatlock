@@ -57,6 +57,11 @@ Waiting room (Phase 6): `WAITING_ROOM_ENABLED` (api-gateway; `true`|`false`, def
 otherwise, never committed, never logged). Workflow host: `ADMISSION_TICK_MS` (1000, 50..60000), `ADMISSION_BATCH` (10, 1..1000: max admits per tick),
 `ADMISSION_CAPACITY` (100, 1..100000: max concurrently ADMITTED per performance), `ADMISSION_TTL_MS` (120000, 1000..3600000: admission lifetime).
 
+Telemetry (Phase 7, `apps/telemetry`): `TELEMETRY_HTTP_PORT` (3005), `TELEMETRY_GRPC_PORT` (50051), `TELEMETRY_TOPIC` (`seatlock.telemetry.v1`), `TELEMETRY_PG_SCHEMA`
+(`public`; tests/benchmarks use run-scoped schemas), plus `KAFKA_BROKERS`/`POSTGRES_URL`. api-gateway: `TELEMETRY_GRPC_URL` (default `127.0.0.1:50051`; `localhost` dial timed out on the dev machine).
+Telemetry runs natively, not in Compose: `pnpm nx run @seatlock/telemetry:serve` (= `go run ./cmd/telemetry`). Toolchain Go 1.24.5, `GOTOOLCHAIN=local`.
+Ingest + gRPC are unauthenticated and bound to all interfaces.
+
 `NOTIFICATION_DRIVER`: only `log` is implemented — `workflow` aborts startup on anything else.
 `smtp`/`fcm` are future; their credentials will be user-supplied and only read when selected.
 Tests and normal dev run on `log` and need no credentials.

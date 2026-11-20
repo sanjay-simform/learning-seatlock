@@ -34,8 +34,8 @@ browser ──events──> telemetry (Go) ──> kafka: seatlock.telemetry.v1 
 3. **Command/event asymmetry.** Commands (imperative, may be rejected) → `commands.v1`.
    Events (past tense, facts, never rejected) → `events.v1`. Never publish a command as an event.
 4. **No synchronous service-to-service calls** except documented gRPC hops
-   (currently: `api-gateway` → `telemetry` for bot-score/analytics reads). Everything else: events.
-5. **Broker clients live only in `libs/messaging`.** Services depend on that lib, never on
+   (`api-gateway` → `telemetry`, `GetBotScore` via grpc-js, 2s deadline — implemented Phase 7). Everything else: events.
+5. **Broker clients live only in `libs/messaging`** (TS side; the Go `apps/telemetry` uses franz-go directly, inside its own module). Services depend on that lib, never on
    `@confluentinc/kafka-javascript`, `amqplib` or `ioredis` directly — not even for a type-only
    import. `libs/messaging` re-exports whatever types a caller needs (e.g. `Message`).
 6. **Domain has no infrastructure imports.** Aggregates are pure functions over events.
@@ -67,6 +67,6 @@ Costs, accepted deliberately:
 | `projector` | Postgres, Redis | events topic, `saga.v1` (orders-redis group), `waiting-room.v1` (waiting-room-redis group) | commands, business decisions |
 | `workflow` | commands topic, `saga.v1` + `saga-commands.v1`, `waiting-room.v1` + `waiting-room-commands.v1` (tick), RabbitMQ | events topic, `saga.v1` (restore), `saga-commands.v1`, `waiting-room-commands.v1`, `waiting-room.v1` (restore) | seat state directly |
 | `realtime-gateway` | Redis (adapter only) | events topic, `waiting-room.v1` | any business logic |
-| `telemetry` (Go) | telemetry topic, Postgres rollups | telemetry topic | domain topics |
+| `telemetry` (Go) | telemetry topic (ingest), Postgres rollup/score/checkpoint tables | telemetry topic (direct partition consume, no group) | domain topics |
 
 `realtime-gateway` holding business logic is the most likely drift. It only translates events → rooms.

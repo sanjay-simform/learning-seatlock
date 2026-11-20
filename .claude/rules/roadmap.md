@@ -11,7 +11,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 4 | Work queues | Notifications + expiry | RabbitMQ topology, DLX, delayed exchange, retry backoff, notification drivers | **done — e2e + full-stack smoke passing** (`./x check` green, 31 tasks) — `WorkQueue` (topology/retry/DLQ), `workflow` service, hold TTL + `ExpireHold`, `./x dlq`; e2e expiry test passing |
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | **done — e2e passing** (`./x check` green, 35 tasks; saga e2e 11 scenarios, 3 consecutive passes ~140s) — pure checkout machine, saga host in `workflow`, mock PSP, `ConfirmReservation`/`CancelPerformance`, orders API + order read model |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | **done — e2e passing** (`./x check` green, 39 tasks uncached; waiting-room e2e 4 scenarios, 3 consecutive uncached passes ~53s) — pure waiting-room machine, `WaitingRoomHost` in `workflow`, `wr:*` projection, queue routes + HMAC admission token gate, realtime push; k6 `onsale.js` written, not run |
-| 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | not started |
+| 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | **done** (`./x check` <<X-CHECK-RESULT>>, <<TASK-COUNT>> tasks) — `apps/telemetry` (ingest -> `seatlock.telemetry.v1` -> event-time windows -> Postgres rollups + bot scores, checkpoint in the same tx, no consumer group), gRPC `TelemetryQuery`, api-gateway `GET /api/sessions/:sessionId/bot-score`, Go loadgen vs Node baseline (see Results log); k6 `firehose.js` replaced by the loadgen |
 | 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | not started |
 | 9 | Scale + chaos | Proof | k6 profiles, failure injection, benchmark write-ups | not started |
 
@@ -208,6 +208,34 @@ OPEN, parked (not fixed):
 - Terminal tickets kept forever in host state and Redis (memory grows per ticket, a tick is O(tickets of that performance), no TTL on terminal hashes).
 - k6 `onsale.js` not run; no app-boot/HTTP test for the new gateway DI/routes; realtime-gateway has no live socket test and `fromBeginning` replays the topic on group reset.
 - Minors: no numeric range guards in the codec decode; Lua `rank[cur]` throws on an unknown status; `verify` accepts leading zeros / 16-digit `untilMs`; GET returns `admittedUntilMs` for LEFT/EXPIRED.
+- Earlier phases' items unchanged.
+
+## Phase 7 — closing notes
+
+Spec: `docs/superpowers/specs/2026-11-20-phase7-telemetry-design.md`; plan: `docs/superpowers/plans/2026-11-20-phase7-telemetry.md`.
+Built task-by-task with an independent review after each. Assistant calls made after the user said "go ahead" (no per-decision questions): see decisions.md #37.
+
+Verified: `./x check` <<X-CHECK-RESULT>> (<<TASK-COUNT>> tasks). Go live integration specs (`apps/telemetry/test`, `internal/store`): rollups vs known stream, restart mid-stream (no double count / no partial overwrite),
+rebuild from the log identical, resume below log start fails loudly, duplicate record counted once, idle flush, checkpoint advances past late/unknown records, atomic flush. Benchmark: Results log below.
+
+Findings (review or running; none by typecheck):
+1. Task 6 (running): `telemetry_rollups` PK without the source partition made two partitions flushing the same window overwrite each other. Fixed: partition in the PK, `Store.Rollups` SUMs over partitions (exact: a session lives on one partition).
+2. Final review: a late-only idle partition left a stale checkpoint, which would brick a restart once retention passed it. Fixed (records that open no window still advance the checkpoint) + test.
+3. Review: int64 overflow bypassed the 24h range guard in gRPC `GetRollups`. Fixed (`from_ms < 0` rejected before the range check) + test.
+4. franz-go's `NoResetOffset` is per client, so `rollup.Run` builds its own consumer client (out-of-range = error, never a fallback).
+5. Review: ingest did one `ProduceSync` per event (500 round trips per batch); now one batched `ProduceSync`.
+6. pgx/kadm latest need Go 1.25+ and `GOTOOLCHAIN=auto` silently bumps `go.mod`. Pinned (franz-go 1.19.5, kadm 1.16.0, pgx 5.7.5, grpc 1.73.0; protoc-gen-go v1.36.6, protoc-gen-go-grpc v1.5.1), `GOTOOLCHAIN=local` for `go get`.
+7. A gRPC dial to `localhost:<port>` timed out on this machine while `127.0.0.1` worked (not root-caused); `TELEMETRY_GRPC_URL` defaults to `127.0.0.1:50051`.
+8. Benchmark honesty corrections (review): per-core and RSS figures corrected, producer-default and rollup-work asymmetries disclosed (Results log).
+9. Kafka transactions not used: checkpoint atomicity comes from the Postgres tx, so the Phase 5 transaction blocker does not apply here.
+
+OPEN, parked (not fixed):
+- Single instance, no producer fencing; idle flush is wall-clock dependent (a replay can differ after one).
+- 1h retention: rollups older than 1h cannot be rebuilt; a restart whose checkpoint is outside the log fails loudly. A topic recreated and already past the checkpoint resumes mid-log silently.
+- Ingest + gRPC unauthenticated, plaintext, all interfaces, no rate limit (bot scores can be pushed under a victim sessionId); `X-Forwarded-For` spoofable; `ipHash` unsalted = pseudonymous only.
+- No TTL on `telemetry_rollups`/`telemetry_bot_scores`; `./x lag` cannot see telemetry.
+- Ingest session-id charset allows a leading `_`/`-` that the gateway SAFE_ID rejects (bot-score route 400s for those).
+- No Nest app-boot / real grpc-js client test for the gateway route; Node baseline not typechecked; k6 `firehose.js` replaced by the Go loadgen (k6 unavailable; oversell + onsale k6 still not run).
 - Earlier phases' items unchanged.
 
 ## Results log

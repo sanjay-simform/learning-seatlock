@@ -50,10 +50,18 @@ k6 scenarios, parameterised by `SEAT_PROFILE` (`theatre` | `arena` | `stadium`):
 |---|---|
 | `oversell.js` | N users, 1 seat → exactly 1 success, N-1 rejections. **The** correctness test |
 | `onsale.js` | burst arrival → waiting-room admission, queue fairness, latency percentiles |
-| `firehose.js` | telemetry throughput, Go vs Node comparison |
+| `firehose.js` | telemetry throughput, Go vs Node comparison — NOT written; replaced by the Go `apps/telemetry/cmd/loadgen` (k6 unavailable), see roadmap Results log |
 | `lag.js` | projection lag under sustained write load |
 
 Record results in the phase's section of `roadmap.md`. Numbers, not adjectives.
+
+## Go (`apps/telemetry`)
+
+`go test ./...` via Nx (`parallelism:false`). Unit: `window`, `botrules`, `partition` (golden vectors), `ingest`, `grpcapi`, `logx`. Live integration (`internal/store/store_integration_test.go`,
+`test/rollup_integration_test.go`): run-scoped topic `seatlock.telemetry.test.<runid>` + schema `t_<runid>`; endpoints from `internal/testenv` (env, else the `.env.example` dev defaults);
+infra down = loud failure, never skip. Covers restart-equivalence (no double count / partial overwrite), rebuild-from-log identical, resume below log start fails loudly, duplicate record,
+idle flush, checkpoint advance past late/unknown records, atomic flush. ~45s with `-race`. Nx caches the target: use `NX_SKIP_NX_CACHE=true` / `--skip-nx-cache` for live results.
+Throughput: `tools/scripts/bench-ingest.sh` (Go vs Node baseline); numbers in the roadmap Results log.
 
 ## Rules
 

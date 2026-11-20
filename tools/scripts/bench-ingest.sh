@@ -8,6 +8,10 @@ set -euo pipefail
 kind=$1 id=$2 runs=${3:-3}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 export GOTOOLCHAIN=local
+pid='' lg=''
+cleanup() { for p in $lg $pid; do kill -TERM "$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM # exit runs the EXIT trap
 (cd "$root/apps/telemetry" && go build -o /tmp/telemetry-bench-bin ./cmd/telemetry && go build -o /tmp/loadgen-bench-bin ./cmd/loadgen)
 for n in $(seq 1 "$runs"); do
   topic=seatlock.telemetry.bench.$kind.$id.$n
@@ -19,7 +23,9 @@ for n in $(seq 1 "$runs"); do
     BENCH_TOPIC=$topic BENCH_PORT=3006 node --import tsx "$root/tools/scripts/src/bench-node-ingest.ts" >/dev/null 2>&1 &
   fi
   pid=$!
-  for _ in $(seq 1 60); do curl -sf "${url%/v1/events}/health" >/dev/null && break; sleep 0.5; done
+  healthy=0
+  for _ in $(seq 1 60); do curl -sf "${url%/v1/events}/health" >/dev/null && { healthy=1; break; }; sleep 0.5; done
+  ((healthy)) || { echo "bench-ingest: $kind server not healthy after 30s (run $n)" >&2; exit 1; }
   /tmp/loadgen-bench-bin -url "$url" -sessions 2000 -bots 50 -batch 50 -duration 30s -concurrency 64 -json >/tmp/loadgen-bench-$kind-$n.json &
   lg=$!
   ticks=$(getconf CLK_TCK); prev=0; rss_max=0; rss_sum=0; cpu_sum=0; k=0
@@ -31,5 +37,7 @@ for n in $(seq 1 "$runs"); do
     prev=$t; rss_sum=$((rss_sum+rss)); ((rss>rss_max)) && rss_max=$rss || true
   done
   echo "run=$n $(cat /tmp/loadgen-bench-$kind-$n.json | tr -d '\n') cpuAvgPct=$((cpu_sum / (k>0?k:1))) rssPeakMB=$((rss_max/1024)) rssAvgMB=$((rss_sum/(k+1)/1024))"
+  lg=''
   kill -TERM $pid; wait $pid 2>/dev/null || true
+  pid=''
 done

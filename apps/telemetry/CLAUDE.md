@@ -15,7 +15,7 @@ Spec/plan: `docs/superpowers/{specs,plans}/2026-11-20-phase7-telemetry*.md`.
 - Windows 10s tumbling by event time, lateness 5s, watermark per partition. SET-not-ADD upserts.
 - `rollup.Run` (one goroutine): direct `ConsumePartitions` from `telemetry_progress` (none -> log start) on its own client built from
   `cl.Opts()` + `NoResetOffset` (out-of-range = error). Checkpoint below log-start / above end -> error, never a fallback.
-  Idle flush after 25s (2x window + lateness). Logs via `slog.Default()` (main sets it).
+  Idle flush after 25s (2x window + lateness); records that open no window (late/unknown) still advance the checkpoint. Logger injected.
 - `telemetry_rollups` is keyed per source partition; `Store.Rollups` SUMs over partitions (exact: a session lives on one partition).
 
 ## Codegen
@@ -26,6 +26,5 @@ Spec/plan: `docs/superpowers/{specs,plans}/2026-11-20-phase7-telemetry*.md`.
 ## Gotchas
 - Toolchain here is Go 1.24.5; newer dep releases (pgx >= 5.13, kadm >= 1.20) require 1.25/1.26 and `GOTOOLCHAIN=auto` silently
   upgrades go.mod. Deps pinned (franz-go 1.19.5, kadm 1.16.0, pgx 5.7.5, grpc 1.73.0); use `GOTOOLCHAIN=local` when running `go get`.
-- `tools.go` (build tag `tools`) keeps not-yet-imported deps in go.mod; delete it once real code imports them.
-- Nx targets: lint = gofmt + vet, typecheck = go build, test = go test (`parallelism:false`). Tests need KAFKA_BROKERS +
-  POSTGRES_URL exported (no `.env` is loaded); live suite `test/rollup_integration_test.go` uses run-scoped topics/schemas.
+- Nx targets: lint = gofmt + vet, typecheck = go build, test = go test (`parallelism:false`). Live tests take endpoints from
+  `internal/testenv` (env, else the `.env.example` dev defaults); run-scoped topics/schemas; infra down = loud failure.

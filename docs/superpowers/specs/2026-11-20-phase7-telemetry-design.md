@@ -30,16 +30,16 @@ rollups + bot scores out. Kafka stays the source of truth; Postgres rollups are 
   committed atomically with the Postgres flush, and a committed-offset restart would re-feed events of already-flushed windows and overwrite
   them with partial values. Instead `telemetry_progress(partition, resume_offset, closed_before_ms)` is written in the same Postgres
   transaction as the rollups + bot scores of a closing window; restart resumes from it, so open windows are rebuilt by replay and closed windows
-  are never re-flushed partially. Flush = Postgres upsert keyed by `(windowStartMs, performanceId, kind)` / `(sessionId, windowStartMs)`,
-  SET not ADD. Single instance only (no fencing; same class as other writers).
+  are never re-flushed partially. Flush = Postgres upsert keyed by `telemetry_rollups (window_start_ms, performance_id, kind, partition)` /
+  `(sessionId, windowStartMs)`, SET not ADD; reads SUM rollups across partitions (exact: a session lives on one partition). Single instance only (no fencing; same class as other writers).
 - **Rebuild**: delete the telemetry tables' rows (or use a fresh `TELEMETRY_PG_SCHEMA`) and replay from the log start. Retention is 1h, so a
   from-zero rebuild only reproduces the last hour; older rollups exist only in Postgres (derived, but not re-derivable past retention). Accepted.
 - **Bot rules** (pure function over per-session window stats, table-tested): events/s above threshold, hold attempts with no preceding
   seat-map view, inter-event timing variance below human floor. Output `score 0..100` + `reasons[]`. Thresholds are constants, not config.
 - **Storage**: SQL migration owned by telemetry, applied at startup (pgx). Tables: `telemetry_rollups`, `telemetry_bot_scores`.
 - **Layout**: `apps/telemetry/{cmd/telemetry,cmd/loadgen,internal/{ingest,window,botrules,store,grpcapi}}`, own `go.mod`,
-  Nx `project.json` wrapping `go build/vet/test` so `./x check` covers it. slog JSON to `logs/telemetry.jsonl`.
-- **Node baseline**: single script under `tools/bench/` using `libs/messaging` + `node:http`, same endpoint/payload; `loadgen` drives both.
+  Nx targets in `apps/telemetry/package.json` wrapping `go build/vet/test` so `./x check` covers it. slog JSON to `logs/telemetry.jsonl`.
+- **Node baseline**: single script `tools/scripts/src/bench-node-ingest.ts` using `libs/messaging` + `node:http`, same endpoint/payload; `loadgen` drives both.
   k6 is unavailable, so loadgen is a Go tool.
 - **api-gateway**: `GET /sessions/:id/bot-score` -> gRPC client. Admin auth does not exist yet; route documented as unauthenticated (gap).
 
@@ -51,7 +51,8 @@ rollups + bot scores out. Kafka stays the source of truth; Postgres rollups are 
 ## Verification
 - Go unit tests: window assign/watermark/late, bot rules table, partition golden vectors.
 - Integration (live infra): produce a known stream, assert rollups; drop tables (fresh schema), rebuild, assert identical rows;
-  SIGKILL mid-stream, restart, assert no double count (set-not-add).
+  stop the in-process runner mid-stream by ctx cancel (the engine holds no shutdown work, so this equals a crash), restart, assert no
+  double count (set-not-add).
 - Benchmark: loadgen vs Go and Node ingest, events/s and p95, recorded in roadmap.
 
 ## Left to builder

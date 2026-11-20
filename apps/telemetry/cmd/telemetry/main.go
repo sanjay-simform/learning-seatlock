@@ -76,10 +76,13 @@ func run() error {
 	}
 	defer st.Close()
 
+	// ponytail: ingest (HTTP) and query (gRPC) are unauthenticated, plaintext and bind all interfaces — a documented
+	// Phase 7 gap. Add auth/TLS (or bind to an internal interface) before anything acts on bot scores.
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           ingest.NewHandler(ingest.NewProduceFn(cl, topic), ingest.TopicPartitions, time.Now, log),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second, // bounds a slow body holding a connection open
 	}
 	httpErr := make(chan error, 1)
 	go func() {

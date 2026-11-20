@@ -1,5 +1,5 @@
 // Live integration tests for the rollup runner: run-scoped topic + Postgres schema, in-process runner and producer.
-// Needs Compose infra (Kafka + Postgres) and KAFKA_BROKERS / POSTGRES_URL in the environment.
+// Needs Compose infra (Kafka + Postgres); endpoints from internal/testenv (env overrides the dev defaults).
 package test
 
 import (
@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,6 +23,7 @@ import (
 	"github.com/seatlock/telemetry/internal/partition"
 	"github.com/seatlock/telemetry/internal/rollup"
 	"github.com/seatlock/telemetry/internal/store"
+	"github.com/seatlock/telemetry/internal/testenv"
 )
 
 const (
@@ -35,28 +35,21 @@ const (
 	waitFor  = 30 * time.Second
 )
 
-func env(t *testing.T, k string) string {
-	t.Helper()
-	v := os.Getenv(k)
-	if v == "" {
-		t.Fatalf("%s is required (./x up infra)", k)
-	}
-	return v
-}
-
 func runID() string { return strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
 
 // newTopic creates a run-scoped 3-partition topic and returns a client for it (deleted on cleanup).
 func newTopic(t *testing.T) (*kgo.Client, string) {
 	t.Helper()
-	cl, err := ingest.NewClient(strings.Split(env(t, "KAFKA_BROKERS"), ","))
+	cl, err := ingest.NewClient(strings.Split(testenv.KafkaBrokers(), ","))
 	if err != nil {
 		t.Fatal(err)
 	}
 	topic := "seatlock.telemetry.test." + runID()
 	ctx := context.Background()
-	if err := ingest.EnsureTopic(ctx, cl, topic); err != nil {
-		t.Fatal(err)
+	ectx, cancel := context.WithTimeout(ctx, waitFor) // unreachable Kafka fails here, loudly, instead of hanging
+	defer cancel()
+	if err := ingest.EnsureTopic(ectx, cl, topic); err != nil {
+		t.Fatalf("ensure topic (is Kafka up at %s?): %v", testenv.KafkaBrokers(), err)
 	}
 	t.Cleanup(func() {
 		if _, err := kadm.NewClient(cl).DeleteTopics(ctx, topic); err != nil {
@@ -70,7 +63,7 @@ func newTopic(t *testing.T) (*kgo.Client, string) {
 // newStore opens a fresh run-scoped schema (dropped on cleanup).
 func newStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	url, schema := env(t, "POSTGRES_URL"), "t_"+runID()
+	url, schema := testenv.PostgresURL(), "t_"+runID()
 	ctx := context.Background()
 	st, err := store.Open(ctx, url, schema)
 	if err != nil {
@@ -232,7 +225,7 @@ func rollupsEqual(st *store.Store, from, to int64, want []store.RollupRow) func(
 func dump(t *testing.T, schema string) string {
 	t.Helper()
 	ctx := context.Background()
-	p, err := pgxpool.New(ctx, env(t, "POSTGRES_URL"))
+	p, err := pgxpool.New(ctx, testenv.PostgresURL())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,5 +403,45 @@ func TestIdleFlush(t *testing.T) {
 	eventually(t, "idle flush", rollupsEqual(st, ws, ws+win, []store.RollupRow{{WindowStartMs: ws, PerformanceID: "p1", Kind: gen.EventKind_VIEW_SEATMAP, Count: 2, DistinctSessions: 2}}))
 	if took := time.Since(sent); took > idle+3*time.Second {
 		t.Fatalf("idle flush took %v (idleAfter %v)", took, idle)
+	}
+}
+
+// Records that never open a window (late-dropped, unknown envelope type) must still advance the checkpoint, or a
+// stale resume offset falls below the log start after retention and bricks the restart although nothing was lost.
+func TestCheckpointAdvancesPastLateAndUnknownRecords(t *testing.T) {
+	cl, topic := newTopic(t)
+	st, _ := newStore(t)
+	const p = 0 // human-a's partition
+	if got := partition.PartitionForKey("human-a", parts); got != p {
+		t.Fatalf("human-a on partition %d, want %d", got, p)
+	}
+	produceEvents(t, cl, topic, []tev{{session: "human-a", perf: "p1", kind: gen.EventKind_VIEW_SEATMAP, ts: base + 1000}})
+	start(t, cl, st, topic, idle)
+	progress := func(want int64) func() (bool, string) {
+		return func() (bool, string) {
+			resume, _, found, err := st.Progress(context.Background(), p)
+			return err == nil && found && resume == want, fmt.Sprintf("resume=%d found=%v err=%v", resume, found, err)
+		}
+	}
+	eventually(t, "idle flush checkpoint at offset 1", progress(1))
+
+	unknown := record(t, tev{session: "human-a", perf: "p1", kind: gen.EventKind_VIEW_SEATMAP, ts: base + 2000})
+	var env gen.Envelope
+	if err := proto.Unmarshal(unknown.Value, &env); err != nil {
+		t.Fatal(err)
+	}
+	env.Type = "seatlock.v1.SomethingNewer"
+	v, err := proto.Marshal(&env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown.Value = v
+	late := func(ts int64) ingest.Record { // window 0 is closed: late-dropped
+		return record(t, tev{session: "human-a", perf: "p1", kind: gen.EventKind_VIEW_SEATMAP, ts: ts})
+	}
+	produce(t, cl, topic, []ingest.Record{late(base + 2000), unknown, late(base + 3000)})
+	eventually(t, "checkpoint at end offset 4", progress(4))
+	if got, _ := st.Rollups(context.Background(), "p1", 0, base*2); len(got) != 1 || got[0].Count != 1 {
+		t.Fatalf("late records changed the rollups: %+v", got)
 	}
 }

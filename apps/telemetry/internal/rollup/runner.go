@@ -25,6 +25,9 @@ type part struct {
 	eng  *window.Engine
 	next int64 // offset after the last record seen; -1 until the first record when starting from the log start
 	late int64 // late-dropped since the last flush (logged, not stored)
+	// persisted is the resume offset last written to telemetry_progress (-1: none). Records that open no window
+	// (late, unknown type) still advance it, else after retention the stale checkpoint falls below the log start.
+	persisted int64
 }
 
 // Run consumes partitions 0..partitions-1 of topic from their checkpoints until ctx is cancelled (then returns nil).
@@ -79,15 +82,19 @@ func Run(ctx context.Context, cl *kgo.Client, st *store.Store, topic string, par
 		for i, p := range ps {
 			p.eng.Advance(nowMs, idleAfter.Milliseconds())
 			closed := p.eng.Drain()
-			if len(closed) == 0 {
+			resume := p.eng.ResumeOffset(p.next) // never past an open window's first offset
+			if len(closed) == 0 && resume <= p.persisted {
 				continue
 			}
-			resume := p.eng.ResumeOffset(p.next)
 			if err := st.Flush(ctx, int32(i), closed, resume, p.eng.ClosedBeforeMs()); err != nil {
 				if ctx.Err() != nil {
 					return nil // shutdown mid-flush: the tx rolled back, the checkpoint is unchanged
 				}
 				return fmt.Errorf("flush partition %d: %w", i, err)
+			}
+			p.persisted = resume
+			if len(closed) == 0 {
+				continue // checkpoint-only advance; ponytail: one progress write per poll while only late records arrive
 			}
 			lvl := slog.LevelInfo
 			if p.late > 0 {
@@ -132,7 +139,7 @@ func restore(ctx context.Context, cl *kgo.Client, st *store.Store, topic string,
 		switch {
 		case !found:
 			offsets[p] = kgo.NewOffset().AtStart()
-			ps[p] = &part{eng: window.New(closedBefore), next: -1}
+			ps[p] = &part{eng: window.New(closedBefore), next: -1, persisted: -1}
 			continue
 		case resume < so.Offset:
 			return nil, nil, fmt.Errorf("%s[%d]: resume offset %d < log-start offset %d (data lost to retention; rebuild from a fresh schema)", topic, p, resume, so.Offset)
@@ -140,7 +147,7 @@ func restore(ctx context.Context, cl *kgo.Client, st *store.Store, topic string,
 			return nil, nil, fmt.Errorf("%s[%d]: resume offset %d > end offset %d (topic recreated? rebuild from a fresh schema)", topic, p, resume, eo.Offset)
 		}
 		offsets[p] = kgo.NewOffset().At(resume)
-		ps[p] = &part{eng: window.New(closedBefore), next: resume}
+		ps[p] = &part{eng: window.New(closedBefore), next: resume, persisted: resume}
 	}
 	return ps, offsets, nil
 }

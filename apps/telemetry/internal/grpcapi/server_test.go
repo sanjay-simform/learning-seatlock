@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"math"
 	"net"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,16 +20,14 @@ import (
 
 	gen "github.com/seatlock/telemetry/internal/gen/seatlock/v1"
 	"github.com/seatlock/telemetry/internal/store"
+	"github.com/seatlock/telemetry/internal/testenv"
 	"github.com/seatlock/telemetry/internal/window"
 )
 
 // start opens a run-scoped schema, seeds two windows, and serves the API over bufconn.
 func start(t *testing.T) gen.TelemetryQueryClient {
 	t.Helper()
-	url := os.Getenv("POSTGRES_URL")
-	if url == "" {
-		t.Fatal("POSTGRES_URL is required (./x up infra)")
-	}
+	url := testenv.PostgresURL()
 	ctx := context.Background()
 	schema := fmt.Sprintf("t_%d", time.Now().UnixNano())
 	st, err := store.Open(ctx, url, schema)

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,15 +10,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/seatlock/telemetry/internal/gen/seatlock/v1"
+	"github.com/seatlock/telemetry/internal/testenv"
 	"github.com/seatlock/telemetry/internal/window"
 )
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	url := os.Getenv("POSTGRES_URL")
-	if url == "" {
-		t.Fatal("POSTGRES_URL is required (./x up infra)")
-	}
+	url := testenv.PostgresURL()
 	schema := fmt.Sprintf("t_%d", time.Now().UnixNano())
 	ctx := context.Background()
 	s, err := Open(ctx, url, schema)
@@ -91,7 +88,7 @@ func TestFlushIsAtomic(t *testing.T) {
 
 func TestOpenTwiceSameSchema(t *testing.T) {
 	s, ctx := newStore(t), context.Background()
-	s2, err := Open(ctx, os.Getenv("POSTGRES_URL"), s.schema)
+	s2, err := Open(ctx, testenv.PostgresURL(), s.schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +109,7 @@ func TestFlushEmptyPersistsProgress(t *testing.T) {
 func TestOpenRejectsBadSchema(t *testing.T) {
 	long := "a" + strings.Repeat("b", 63) // 64 chars
 	for _, name := range []string{long, "Bad", "a-b", ""} {
-		if _, err := Open(context.Background(), os.Getenv("POSTGRES_URL"), name); err == nil {
+		if _, err := Open(context.Background(), testenv.PostgresURL(), name); err == nil {
 			t.Fatalf("schema %q accepted", name)
 		}
 	}

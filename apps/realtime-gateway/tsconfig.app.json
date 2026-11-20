@@ -18,6 +18,9 @@
   "exclude": ["eslint.config.js", "eslint.config.cjs", "eslint.config.mjs"],
   "references": [
     {
+      "path": "../../libs/waiting-room-codec/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/seat-map-codec/tsconfig.lib.json"
     },
     {

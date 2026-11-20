@@ -85,6 +85,7 @@
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
     "@seatlock/seat-map-codec": "workspace:*",
+    "@seatlock/waiting-room-codec": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",
     "kafkajs": "^2.2.4",
     "reflect-metadata": "^0.2.0",

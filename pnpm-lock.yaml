@@ -332,6 +332,9 @@ importers:
       '@seatlock/seat-map-codec':
         specifier: workspace:*
         version: link:../../libs/seat-map-codec
+      '@seatlock/waiting-room-codec':
+        specifier: workspace:*
+        version: link:../../libs/waiting-room-codec
       '@socket.io/redis-adapter':
         specifier: ^8.3.0
         version: 8.3.0(socket.io-adapter@2.5.8)

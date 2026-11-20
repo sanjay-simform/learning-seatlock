@@ -1,5 +1,6 @@
 // workflow: hold-lifecycle timers + notifications (stateless, group seatlock.workflow.holds) and the
-// checkout saga (stateful single writer, group seatlock.workflow.saga, state rebuilt from saga.v1).
+// checkout saga (stateful single writer, group seatlock.workflow.saga, state rebuilt from saga.v1) and the
+// waiting room (stateful single writer, group seatlock.workflow.waiting-room, state rebuilt from waiting-room.v1).
 // Timers and PSP tasks live in RabbitMQ. HTTP is health + PSP inspection only.
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -10,6 +11,8 @@ import {
   PartitionedCommandConsumer,
   SAGA_COMMANDS_TOPIC,
   SAGA_TOPIC,
+  WAITING_ROOM_COMMANDS_TOPIC,
+  WAITING_ROOM_TOPIC,
   WorkQueue,
   consumerGroup,
   ensureTopics,
@@ -24,19 +27,25 @@ import { startPspConsumers } from './app/psp/psp-consumers.js';
 import { createSagaPorts, createSendSagaCommand } from './app/saga/ports.js';
 import { SagaHost } from './app/saga/saga-host.js';
 import { createTimeoutHandler, readPaymentTimeoutMs } from './app/saga/timeout-consumer.js';
+import { createWaitingRoomPorts } from './app/waiting-room/ports.js';
+import { readWaitingRoomOptions, WaitingRoomHost } from './app/waiting-room/waiting-room-host.js';
 
 async function bootstrap() {
   assertNotificationDriver();
   const paymentTimeoutMs = readPaymentTimeoutMs();
+  const waitingRoomOptions = readWaitingRoomOptions();
   const brokers = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
   // Prefix/group/topic overrides exist for integration tests only (same pattern as projector's PROJECTOR_EVENTS_TOPIC).
   const prefix = process.env['WORK_QUEUE_PREFIX'] ?? '';
   const eventsTopic = process.env['WORKFLOW_EVENTS_TOPIC'] ?? EVENTS_TOPIC;
   const sagaTopic = process.env['WORKFLOW_SAGA_TOPIC'] ?? SAGA_TOPIC;
   const sagaCommandsTopic = process.env['WORKFLOW_SAGA_COMMANDS_TOPIC'] ?? SAGA_COMMANDS_TOPIC;
+  const waitingRoomTopic = process.env['WORKFLOW_WAITING_ROOM_TOPIC'] ?? WAITING_ROOM_TOPIC;
+  const waitingRoomCommandsTopic = process.env['WORKFLOW_WAITING_ROOM_COMMANDS_TOPIC'] ?? WAITING_ROOM_COMMANDS_TOPIC;
   const { queues } = topology(prefix);
 
-  // Create-only and idempotent: the saga consumer and producers need saga.v1 / saga-commands.v1 to exist
+  // Create-only and idempotent: the saga and waiting-room consumers/producers need saga.v1 / saga-commands.v1 /
+  // waiting-room(.commands).v1 to exist
   // (test-only overridden topics are created by the test).
   await ensureTopics({ brokers });
 
@@ -75,8 +84,25 @@ async function bootstrap() {
   });
   await sagaConsumer.start();
 
-  const app = await NestFactory.create(AppModule.register(host));
+  const waitingRoom = new WaitingRoomHost(
+    createWaitingRoomPorts({ brokers, topic: waitingRoomTopic, commandsTopic: waitingRoomCommandsTopic, producer }),
+    waitingRoomOptions,
+  );
+  const waitingRoomConsumer = new PartitionedCommandConsumer({
+    brokers,
+    groupId: consumerGroup('workflow', process.env['WORKFLOW_WAITING_ROOM_GROUP_PURPOSE'] ?? 'waiting-room'),
+    topics: [waitingRoomCommandsTopic],
+    restorePartition: (partition) => waitingRoom.restorePartition(partition),
+    onMessage: (message) => waitingRoom.handleMessage(message),
+    onPartitionsRevoked: (partitions) => waitingRoom.onPartitionsRevoked(partitions),
+  });
+  await waitingRoomConsumer.start();
+  waitingRoom.startTicking();
+
+  const app = await NestFactory.create(AppModule.register(host, waitingRoom));
   const shutdown = async () => {
+    waitingRoom.stopTicking();
+    await waitingRoomConsumer.stop();
     await sagaConsumer.stop(); // revoke runs; in-flight saga input finishes first
     await consumer.stop();
     psp.stop();

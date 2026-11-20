@@ -89,6 +89,7 @@
     "@seatlock/messaging": "workspace:*",
     "@seatlock/seat-map-codec": "workspace:*",
     "@seatlock/checkout-codec": "workspace:*",
+    "@seatlock/waiting-room-codec": "workspace:*",
     "@bufbuild/protobuf": "^2.14.1"
   },
   "devDependencies": {

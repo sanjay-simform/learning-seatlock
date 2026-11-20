@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"reflect"
 	"strings"
@@ -134,7 +135,7 @@ func start(t *testing.T, cl *kgo.Client, st *store.Store, topic string, idleAfte
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- rollup.Run(ctx, cl, st, topic, parts, idleAfter) }()
+	go func() { done <- rollup.Run(ctx, cl, st, topic, parts, idleAfter, slog.Default()) }()
 	stopped := false
 	stop = func() error {
 		if stopped {
@@ -376,7 +377,7 @@ func TestResumeBelowLogStartFailsLoudly(t *testing.T) {
 			t.Fatal(err)
 		}
 		runCtx, cancel := context.WithTimeout(ctx, waitFor)
-		err := rollup.Run(runCtx, cl, st, topic, parts, idle)
+		err := rollup.Run(runCtx, cl, st, topic, parts, idle, slog.Default())
 		cancel()
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("resume %d: err = %v, want %q", tc.resume, err, tc.want)

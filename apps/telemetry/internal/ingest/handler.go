@@ -32,6 +32,9 @@ const (
 	payloadType = "seatlock.v1.TelemetryEvent"
 )
 
+// ValidID reports whether s is a legal session/performance/correlation id.
+func ValidID(s string) bool { return idRe.MatchString(s) }
+
 var (
 	idRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	kinds = map[string]gen.EventKind{

@@ -1,4 +1,4 @@
-// Command telemetry: HTTP ingest -> Kafka, and the windowed rollup runner -> Postgres. gRPC query lands in Task 7.
+// Command telemetry: HTTP ingest -> Kafka, the windowed rollup runner -> Postgres, and the gRPC query API.
 package main
 
 import (
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -13,6 +14,10 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+
+	gen "github.com/seatlock/telemetry/internal/gen/seatlock/v1"
+	"github.com/seatlock/telemetry/internal/grpcapi"
 	"github.com/seatlock/telemetry/internal/ingest"
 	"github.com/seatlock/telemetry/internal/logx"
 	"github.com/seatlock/telemetry/internal/rollup"
@@ -50,6 +55,7 @@ func run() error {
 		return errors.New("KAFKA_BROKERS and POSTGRES_URL are required")
 	}
 	port := env("TELEMETRY_HTTP_PORT", "3005")
+	grpcPort := env("TELEMETRY_GRPC_PORT", "50051")
 	topic := env("TELEMETRY_TOPIC", "seatlock.telemetry.v1")
 	schema := env("TELEMETRY_PG_SCHEMA", "public")
 
@@ -81,17 +87,30 @@ func run() error {
 			httpErr <- fmt.Errorf("http: %w", err)
 		}
 	}()
+	lis, err := net.Listen("tcp", ":"+grpcPort)
+	if err != nil {
+		return fmt.Errorf("grpc listen: %w", err)
+	}
+	gs := grpc.NewServer()
+	gen.RegisterTelemetryQueryServer(gs, grpcapi.New(st, log))
+	grpcErr := make(chan error, 1)
+	go func() {
+		if err := gs.Serve(lis); err != nil {
+			grpcErr <- fmt.Errorf("grpc: %w", err)
+		}
+	}()
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	runErr := make(chan error, 1)
-	go func() { runErr <- rollup.Run(runCtx, cl, st, topic, ingest.TopicPartitions, idleAfter) }()
-	log.Info("telemetry started", "httpPort", port, "topic", topic, "schema", schema)
+	go func() { runErr <- rollup.Run(runCtx, cl, st, topic, ingest.TopicPartitions, idleAfter, log) }()
+	log.Info("telemetry started", "httpPort", port, "grpcPort", grpcPort, "topic", topic, "schema", schema)
 
 	var fatal error
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down")
 	case fatal = <-httpErr:
+	case fatal = <-grpcErr:
 	case fatal = <-runErr:
 		runErr = nil // already returned
 		if fatal == nil {
@@ -102,6 +121,13 @@ func run() error {
 	defer cancel()
 	if err := srv.Shutdown(shutCtx); err != nil {
 		fatal = errors.Join(fatal, fmt.Errorf("http shutdown: %w", err))
+	}
+	stopped := make(chan struct{})
+	go func() { gs.GracefulStop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-shutCtx.Done():
+		gs.Stop()
 	}
 	cancelRun()
 	if runErr != nil {

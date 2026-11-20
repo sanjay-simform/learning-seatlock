@@ -30,8 +30,8 @@ type part struct {
 // Run consumes partitions 0..partitions-1 of topic from their checkpoints until ctx is cancelled (then returns nil).
 // It returns an error, never skipping data, when a checkpoint is outside the partition's log, an offset goes out of
 // range while consuming, a known payload fails to decode, or a flush fails. Processing is serial (one goroutine).
-func Run(ctx context.Context, cl *kgo.Client, st *store.Store, topic string, partitions int32, idleAfter time.Duration) error {
-	log := slog.Default().With("component", "rollup", "topic", topic)
+func Run(ctx context.Context, cl *kgo.Client, st *store.Store, topic string, partitions int32, idleAfter time.Duration, logger *slog.Logger) error {
+	log := logger.With("component", "rollup", "topic", topic)
 	ps, offsets, err := restore(ctx, cl, st, topic, partitions)
 	if err != nil {
 		return err

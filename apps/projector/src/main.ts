@@ -55,7 +55,8 @@ async function bootstrap() {
   const waitingRoomTopic = process.env['PROJECTOR_WAITING_ROOM_TOPIC'] ?? WAITING_ROOM_TOPIC;
   const waitingRoomConsumer = new EventConsumer({
     brokers,
-    groupId: consumerGroup('projector', 'waiting-room-redis'),
+    // Test-only override: a rebuild test deletes this group, so it must never be the shared one.
+    groupId: consumerGroup('projector', process.env['PROJECTOR_WAITING_ROOM_GROUP_PURPOSE'] ?? 'waiting-room-redis'),
     topic: waitingRoomTopic,
     onMessage: createWaitingRoomProjectionHandler(redis),
   });

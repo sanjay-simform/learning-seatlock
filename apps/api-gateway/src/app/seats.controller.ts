@@ -32,6 +32,12 @@ export class SeatsController {
     @Inject(ADMISSION_GATE) private readonly gate: AdmissionGate,
   ) {}
 
+  @Get()
+  @ApiOperation({ summary: 'List performances (from seat-map read models) with seat status counts' })
+  async list() {
+    return { performances: await this.seatmap.listPerformances() };
+  }
+
   @Get(':id/seatmap')
   @ApiOperation({ summary: 'Current seat map for a performance (read model, may lag the log slightly)' })
   @ApiParam({ name: 'id' })

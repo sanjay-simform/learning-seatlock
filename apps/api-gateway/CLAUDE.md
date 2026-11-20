@@ -3,6 +3,7 @@
 REST + OpenAPI (`/api`, docs `/api/docs`). Produces commands to Kafka; reads Redis read models. Never touches seat state.
 
 ## Routes
+- `GET  /performances` -> `{performances:[{performanceId,total,available,held,sold,cancelled}]}` (Redis SCAN `seatmap:*`, capped 500; web home page; no holdId)
 - `GET  /performances/:id/seatmap` — Redis seat map, **without holdId** (`publicSeatMap`)
 - `POST /performances/:id/holds {seatIds}` -> 202 `{correlationId, holdId}`
 - `POST /performances/:id/orders {holdId, paymentToken, amountCents}` -> 202 `{orderId, correlationId}`; hold NOT checked here (saga fails/refunds a bad hold)

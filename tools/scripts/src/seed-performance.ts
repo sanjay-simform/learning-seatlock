@@ -22,7 +22,14 @@ const seats: SeatDef[] = [];
 for (let r = 0; r < rows; r++) {
   const rowLabel = String.fromCharCode(65 + r); // A, B, C, ...
   for (let c = 1; c <= cols; c++) {
-    seats.push({ seatId: `${rowLabel}-${c}`, section: 'orchestra', priceTierId: 'tier-standard' });
+    // Front quarter premium, back quarter balcony (only when there are enough rows to tell them apart).
+    const band = Math.ceil(rows / 4);
+    const [section, priceTierId] =
+      rows < 4 ? ['orchestra', 'tier-standard']
+      : r < band ? ['premium', 'tier-premium']
+      : r >= rows - band ? ['balcony', 'tier-balcony']
+      : ['orchestra', 'tier-standard'];
+    seats.push({ seatId: `${rowLabel}-${c}`, section, priceTierId });
   }
 }
 

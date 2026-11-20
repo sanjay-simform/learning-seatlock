@@ -117,6 +117,23 @@ describe('GET seatmap', () => {
   });
 });
 
+describe('GET performances', () => {
+  it('SCANs seatmap keys and returns status counts, never holdId', async () => {
+    const hashes: Record<string, Record<string, string>> = {
+      'seatmap:p1': { 'A-1.status': 'HELD', 'A-1.section': 's', 'A-1.priceTierId': 't', 'A-1.holdId': 'secret', 'A-2.status': 'AVAILABLE', 'A-2.section': 's', 'A-2.priceTierId': 't' },
+    };
+    const query = Object.assign(Object.create(SeatmapQueryService.prototype), {
+      redis: {
+        scan: async () => ['0', ['seatmap:p1']],
+        hgetall: async (k: string) => hashes[k] ?? {},
+      },
+    }) as SeatmapQueryService;
+    const res = await new SeatsController(fakeProducer().svc, query, { enabled: false }).list();
+    expect(res.performances).toEqual([{ performanceId: 'p1', total: 2, available: 1, held: 1, sold: 0, cancelled: 0 }]);
+    expect(JSON.stringify(res)).not.toContain('secret');
+  });
+});
+
 describe('OrdersController', () => {
   const view: OrderView = { orderId: 'o', status: 'PAID', performanceId: 'p', holdId: 'h', updatedAtMs: 1 };
   const mk = (found: boolean) => {

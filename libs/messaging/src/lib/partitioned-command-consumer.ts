@@ -32,10 +32,13 @@ import type {
   KafkaConsumer as KafkaConsumerType,
   LibrdKafkaError,
   Message,
+  TopicPartitionOffsetAndMetadata,
 } from '@confluentinc/kafka-javascript';
 import { CODES, KafkaConsumer } from './confluent-kafka.js';
 
 const BATCH_SIZE = 100;
+// Offset commits are coalesced to at most one request per interval (see markHandled).
+const COMMIT_INTERVAL_MS = 200;
 // Bounds both the latency of a quiet topic (a batch returns on timeout) and how
 // long stop() waits for the in-flight consume() to come back.
 const CONSUME_TIMEOUT_MS = 100;
@@ -70,6 +73,8 @@ export class PartitionedCommandConsumer {
   // concurrently -- silently breaking the single-writer's one invariant
   // (see architecture.md#why-single-writer). A real bug caught by running
   // this for real: two competing HoldSeats for the same seat both succeeded.
+  private readonly pendingCommits = new Map<string, TopicPartitionOffsetAndMetadata>();
+  private commitTimer: NodeJS.Timeout | undefined;
   private processingChain: Promise<void> = Promise.resolve();
   private revoking: Promise<void> = Promise.resolve();
   private stopping = false;
@@ -198,6 +203,7 @@ export class PartitionedCommandConsumer {
     this.stopping = true; // later deliveries stay uncommitted -> redelivered to the next owner
     await this.pumping; // last consume() returned: nothing in flight at disconnect
     await this.processingChain;
+    this.flushCommits(true);
     await new Promise<void>((resolve) => this.consumer.disconnect(() => resolve()));
     await this.revoking;
   }
@@ -224,7 +230,41 @@ export class PartitionedCommandConsumer {
     // Revoked since it was fetched. Not committed -> the next owner gets it.
     if (!this.serving) return;
     await this.options.onMessage(message);
-    this.consumer.commitMessage(message);
+    this.markHandled(message);
+  }
+
+  /** Commits are coalesced (latest offset per partition, flushed COMMIT_INTERVAL_MS after the first
+   *  pending one, and synchronously on revoke/stop). One OffsetCommit per command made the single-node
+   *  group coordinator the bottleneck at ~100 commits/s (Phase 9: commit RTT grew from 6ms to 15s, the
+   *  queued heartbeats timed out the 6s session and the member was dropped every ~60s). A crash now
+   *  redelivers up to one interval of already-handled commands instead of one: at-least-once as before,
+   *  and the handlers' idempotency (event-sourcing.md) is what makes that safe. */
+  private markHandled(message: Message): void {
+    this.pendingCommits.set(`${message.topic}:${message.partition}`, {
+      topic: message.topic,
+      partition: message.partition,
+      offset: message.offset + 1,
+    });
+    if (!this.commitTimer) {
+      this.commitTimer = setTimeout(() => this.flushCommits(false), COMMIT_INTERVAL_MS);
+      this.commitTimer.unref();
+    }
+  }
+
+  private flushCommits(sync: boolean): void {
+    if (this.commitTimer) clearTimeout(this.commitTimer);
+    this.commitTimer = undefined;
+    if (this.pendingCommits.size === 0) return;
+    const offsets = [...this.pendingCommits.values()];
+    this.pendingCommits.clear();
+    try {
+      if (sync) this.consumer.commitSync(offsets);
+      else this.consumer.commit(offsets);
+    } catch (err) {
+      // Not fatal: an uncommitted offset only means redelivery (idempotent). Never swallowed silently.
+      // eslint-disable-next-line no-console
+      console.error('[PartitionedCommandConsumer] offset commit failed, offsets will be redelivered', err);
+    }
   }
 
   private onRebalance(err: LibrdKafkaError, assignments: Assignment[]): void {
@@ -258,6 +298,7 @@ export class PartitionedCommandConsumer {
     await this.restoring.catch(() => undefined); // its failure is fatal on its own path
     await this.processingChain.catch(() => undefined); // likewise
     await this.options.onPartitionsRevoked?.(partitionNumbers(assignments));
+    this.flushCommits(true); // before the new owner starts: it must not redo what this member already handled
     this.consumer.unassign();
   }
 

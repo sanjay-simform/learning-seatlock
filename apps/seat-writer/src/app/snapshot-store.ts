@@ -77,7 +77,7 @@ export interface RestoredSnapshot {
  *  and merges the latest state per performance. Cheap: the topic is compacted,
  *  so at most one row per key survives. */
 export async function readSnapshot(brokers: string, partition: number): Promise<RestoredSnapshot> {
-  let state: SeatMapState = {};
+  const state: Record<string, SeatState> = {}; // filled in place: a per-seat `{...state}` copy made restore O(seats^2)
   let idempotencyKeys: readonly string[] = [];
   let offset = -1;
 
@@ -93,7 +93,7 @@ export async function readSnapshot(brokers: string, partition: number): Promise<
       const partitionSnapshot = decodePartitionSnapshot(envelope);
       if (partitionSnapshot) {
         for (const [seatId, seat] of Object.entries(partitionSnapshot.seats)) {
-          state = { ...state, [`${partitionSnapshot.performanceId}::${seatId}`]: seat };
+          state[`${partitionSnapshot.performanceId}::${seatId}`] = seat;
         }
         offset = Math.max(offset, partitionSnapshot.offset);
         return;

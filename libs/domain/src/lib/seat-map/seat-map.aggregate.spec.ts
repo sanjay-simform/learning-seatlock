@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { specFor } from '../../testing/machine-spec.js';
+import { apply, applyInPlace, initialSeatMapState, type MutableSeatMapState } from './seat-map.aggregate.js';
 import { seatMapMachine } from './seat-map.machine.js';
-import type { Command, DomainEvent, SeatDef } from './types.js';
+import type { Command, DomainEvent, SeatDef, SeatMapState } from './types.js';
 
 const seats: readonly SeatDef[] = [
   { seatId: 'A-1', section: 'orchestra', priceTierId: 'tier-standard' },
@@ -380,5 +381,77 @@ describe('confirm + cancel', () => {
 
   it('re-cancel of a cancelled performance emits nothing', () => {
     expect(spec.given([seed, cancelled]).when(cancel)).toEqual([]);
+  });
+});
+
+describe('apply vs applyInPlace', () => {
+  const lifecycle: DomainEvent[] = [
+    seeded,
+    { type: 'SeatsHeld', performanceId: 'perf-1', seatIds: ['A-1', 'A-2'], holdId: 'h1', heldAtMs: 1, expiresAtMs: 99 },
+    { type: 'ReservationConfirmed', performanceId: 'perf-1', seatIds: ['A-1', 'A-2'], holdId: 'h1' },
+    { type: 'HoldExpired', performanceId: 'perf-1', seatIds: ['A-1'], holdId: 'other' },
+    { type: 'PerformanceCancelled', performanceId: 'perf-1', seatIds: ['A-2'] },
+  ];
+
+  it('in-place fold ends in exactly the state the pure fold does, after every event', () => {
+    const inPlace: MutableSeatMapState = {};
+    let pure: SeatMapState = initialSeatMapState;
+    for (const event of lifecycle) {
+      applyInPlace(inPlace, event);
+      pure = apply(pure, event);
+      expect(inPlace).toEqual(pure);
+    }
+  });
+
+  it('pure apply never mutates its input (nor the shared initial state)', () => {
+    const before = structuredClone(apply(initialSeatMapState, seeded));
+    const state = apply(initialSeatMapState, seeded);
+    apply(state, lifecycle[1] as DomainEvent);
+    expect(state).toEqual(before);
+    expect(initialSeatMapState).toEqual({});
+  });
+});
+
+describe('hold index', () => {
+  // The index is a cache of the state. Drive one state through random commands with the index live
+  // (built on the first decide, then maintained by applyInPlace) and check every decision equals the
+  // decision on a fresh copy of the same state, whose index is rebuilt from scratch.
+  it('incrementally maintained index decides exactly like one rebuilt from the state', () => {
+    let seed = 12345;
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff), (seed >>> 8) % n);
+    const perfs = ['p1', 'p2'];
+    const labels = Array.from({ length: 12 }, (_, i) => ({ seatId: `A-${i + 1}`, section: 's', priceTierId: 't' }));
+    const live: MutableSeatMapState = {};
+    for (const performanceId of perfs) applyInPlace(live, { type: 'PerformanceSeeded', performanceId, seats: labels });
+    let now = 1000;
+    let sawHeld = 0;
+    let sawExpired = 0;
+    let sawConfirmed = 0;
+    for (let step = 0; step < 3000; step++) {
+      now += rnd(400);
+      const performanceId = perfs[rnd(2)] as string;
+      const holdId = `h${rnd(6)}`;
+      const k = rnd(100);
+      const command: Command =
+        k < 48
+          ? { type: 'HoldSeats', performanceId, holdId, seatIds: [`A-${rnd(12) + 1}`, `A-${rnd(12) + 1}`].filter((v, i, a) => a.indexOf(v) === i), requestedAtMs: now, ttlSeconds: 1 }
+          : k < 96
+            ? { type: 'ExpireHold', performanceId, holdId, nowMs: now }
+            : step === 2500
+              ? { type: 'CancelPerformance', performanceId, requestedAtMs: now } // cancelled seats are terminal, so only once, late
+              : { type: 'ConfirmReservation', performanceId, holdId, nowMs: now };
+      const events = seatMapMachine.decide(live, command);
+      expect(events).toEqual(seatMapMachine.decide({ ...live }, command));
+      for (const event of events) {
+        applyInPlace(live, event);
+        sawHeld += event.type === 'SeatsHeld' ? 1 : 0;
+        sawExpired += event.type === 'HoldExpired' ? 1 : 0;
+        sawConfirmed += event.type === 'ReservationConfirmed' ? 1 : 0;
+      }
+    }
+    // the walk must actually exercise the index, not just reject everything
+    expect(sawHeld).toBeGreaterThan(50);
+    expect(sawExpired).toBeGreaterThan(20);
+    expect(sawConfirmed).toBeGreaterThan(5);
   });
 });

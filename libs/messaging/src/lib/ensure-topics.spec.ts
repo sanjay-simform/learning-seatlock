@@ -11,6 +11,7 @@ describe('topicSpecs', () => {
       { topic: 'seatlock.saga-commands.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '604800000' } },
       { topic: 'seatlock.waiting-room-commands.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '604800000' } },
       { topic: 'seatlock.waiting-room.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '-1' } },
+      { topic: 'seatlock.scans.v1', num_partitions: 6, replication_factor: 1, config: { 'retention.ms': '-1' } },
     ]);
   });
 });

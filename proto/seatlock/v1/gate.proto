@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package seatlock.v1;
+
+// Gate scanning (Phase 8). Field numbers are append-only (see .claude/rules/event-sourcing.md).
+
+enum ScanOutcome {
+  SCAN_OUTCOME_UNSPECIFIED = 0;
+  SCAN_OUTCOME_ACCEPTED = 1;
+  SCAN_OUTCOME_REJECTED_INVALID = 2;
+  SCAN_OUTCOME_REJECTED_REVOKED = 3;
+  SCAN_OUTCOME_REJECTED_DUPLICATE_LOCAL = 4;
+}
+
+// One scan at a gate device. Keyed by performance_id on seatlock.scans.v1.
+message TicketScanned {
+  string performance_id = 1;
+  string ticket_id = 2;
+  string gate_id = 3;
+  int64 device_seq = 4;
+  int64 scanned_at_ms = 5;
+  ScanOutcome outcome = 6;
+}

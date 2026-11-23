@@ -16,3 +16,4 @@ export * from './lib/waiting-room/types.js';
 // decide/apply are reached via waitingRoomMachine (bare names would clash with seat-map's).
 export { activePerformances, initialWaitingRoomState } from './lib/waiting-room/waiting-room.aggregate.js';
 export * from './lib/waiting-room/waiting-room.machine.js';
+export * from './lib/gate/index.js';

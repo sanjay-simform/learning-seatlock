@@ -222,6 +222,9 @@ importers:
       '@seatlock/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@seatlock/gate-codec':
+        specifier: workspace:*
+        version: link:../../libs/gate-codec
       '@seatlock/logging':
         specifier: workspace:*
         version: link:../../libs/logging
@@ -231,6 +234,9 @@ importers:
       '@seatlock/seat-map-codec':
         specifier: workspace:*
         version: link:../../libs/seat-map-codec
+      '@seatlock/ticket-credential':
+        specifier: workspace:*
+        version: link:../../libs/ticket-credential
       '@seatlock/waiting-room-codec':
         specifier: workspace:*
         version: link:../../libs/waiting-room-codec
@@ -274,6 +280,9 @@ importers:
       '@seatlock/checkout-codec':
         specifier: workspace:*
         version: link:../../libs/checkout-codec
+      '@seatlock/gate-codec':
+        specifier: workspace:*
+        version: link:../../libs/gate-codec
       '@seatlock/logging':
         specifier: workspace:*
         version: link:../../libs/logging
@@ -308,6 +317,9 @@ importers:
       '@seatlock/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@seatlock/gate-scanner':
+        specifier: workspace:*
+        version: link:../../libs/gate-scanner
 
   apps/realtime-gateway:
     dependencies:
@@ -523,6 +535,27 @@ importers:
 
   libs/domain: {}
 
+  libs/gate-codec:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: ^2.14.1
+        version: 2.14.1
+      '@seatlock/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@seatlock/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@seatlock/messaging':
+        specifier: workspace:*
+        version: link:../messaging
+
+  libs/gate-scanner:
+    dependencies:
+      '@seatlock/ticket-credential':
+        specifier: workspace:*
+        version: link:../ticket-credential
+
   libs/logging:
     dependencies:
       pino:
@@ -577,6 +610,8 @@ importers:
         specifier: workspace:*
         version: link:../messaging
 
+  libs/ticket-credential: {}
+
   libs/waiting-room-codec:
     dependencies:
       '@bufbuild/protobuf':
@@ -600,6 +635,9 @@ importers:
       '@seatlock/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@seatlock/gate-scanner':
+        specifier: workspace:*
+        version: link:../../libs/gate-scanner
       '@seatlock/logging':
         specifier: workspace:*
         version: link:../../libs/logging

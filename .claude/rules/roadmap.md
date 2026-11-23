@@ -12,7 +12,7 @@ build → verify → update `CLAUDE.md` § STATE. **Never start a phase without 
 | 5 | Saga | Payments + refunds | hand-rolled event-sourced orchestrator, mock PSP with failures/dupes, compensation, mass refund | **done — e2e passing** (`./x check` green, 35 tasks; saga e2e 11 scenarios, 3 consecutive passes ~140s) — pure checkout machine, saga host in `workflow`, mock PSP, `ConfirmReservation`/`CancelPerformance`, orders API + order read model |
 | 6 | Waiting room | Admission control | tokens, live queue position, rate limiting, backpressure, fairness | **done — e2e passing** (`./x check` green, 39 tasks uncached; waiting-room e2e 4 scenarios, 3 consecutive uncached passes ~53s) — pure waiting-room machine, `WaitingRoomHost` in `workflow`, `wr:*` projection, queue routes + HMAC admission token gate, realtime push; k6 `onsale.js` written, not run |
 | 7 | Telemetry (Go) | Firehose + bot detection | franz-go, windowed aggregation, Postgres rollups, gRPC query API, Go vs Node benchmark | **done** (`./x check` green, uncached, 16 projects, 11m1s via `NX_SKIP_NX_CACHE=true`, 42 tasks) — `apps/telemetry` (ingest -> `seatlock.telemetry.v1` -> event-time windows -> Postgres rollups + bot scores, checkpoint in the same tx, no consumer group), gRPC `TelemetryQuery`, api-gateway `GET /api/sessions/:sessionId/bot-score`, Go loadgen vs Node baseline (see Results log); k6 `firehose.js` replaced by the loadgen |
-| 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | not started |
+| 8 | Gate scanning | Offline-tolerant scanners | edge dedup, partition tolerance, reconciliation | **done, `./x check` green** (uncached, 19 projects, 52 tasks, 6m02s; saga/expiry e2e moved to run-scoped events topics) — ticket credential (Ed25519), `OrderConfirmed.seatIds`, `scans.v1`, pure commutative gate fold run as the `gate-redis` projection, offline `libs/gate-scanner`, api-gateway gate routes behind `GATES_ENABLED`, gate-sim; gate e2e 7 scenarios |
 | 9 | Scale + chaos | Proof | k6 profiles, failure injection, benchmark write-ups | not started |
 
 ## Phase 1 — approved scope
@@ -236,6 +236,29 @@ OPEN, parked (not fixed):
 - No TTL on `telemetry_rollups`/`telemetry_bot_scores`; `./x lag` cannot see telemetry.
 - Ingest session-id charset allows a leading `_`/`-` that the gateway SAFE_ID rejects (bot-score route 400s for those).
 - No Nest app-boot / real grpc-js client test for the gateway route; Node baseline not typechecked; k6 `firehose.js` replaced by the Go loadgen (k6 unavailable; oversell + onsale k6 still not run).
+- Earlier phases' items unchanged.
+
+## Phase 8 — closing notes
+
+Spec: `docs/superpowers/specs/2026-11-23-phase8-gate-scanning-design.md`; plan: `docs/superpowers/plans/2026-11-23-phase8-gate-scanning.md`.
+Built task-by-task with an independent review after each. Spec calls were the assistant's defaults (user: "just draft it with your defaults"), not user decisions.
+
+Verified: `NX_SKIP_NX_CACHE=true ./x check` green, 19 projects, 52 tasks, 6m02s. An earlier run failed `@seatlock/workflow:test`: the saga e2e `beforeAll` timed out (180s) catching up on `events.v1` (~40k events of accumulated dev history, infinite retention). Master failed identically (66 passed / 11 skipped), so pre-existing. Fixed by run-scoping: saga and expiry specs use private events + snapshots topics (`SEAT_WRITER_EVENTS_TOPIC`/`SEAT_WRITER_SNAPSHOTS_TOPIC` on the writer, `WORKFLOW_EVENTS_TOPIC`, `PROJECTOR_EVENTS_TOPIC`); workflow tests 77/77 in 211s. The waiting-room and gate e2es already ran on private topics.
+Gate e2e (`apps/projector`, 7 scenarios): 3 consecutive uncached passes 105/100/99s, 98s after the review fix; `./x check` ran the projector target green. `buf lint`/`buf breaking` clean (Task 1).
+
+Findings (review or running; none by typecheck):
+1. No ticket concept existed (a confirmed order ended at SOLD seats): tickets are derived from `OrderConfirmed` (+ new `seatIds`), never stored; old facts have none, so no tickets for pre-Phase-8 orders.
+2. `causationId` defaulting: scans have no upstream cause and `packEnvelope` mints `eventId`; fixed with an optional-`causationId` `PackMeta` (default = the envelope's own `eventId`) rather than widening `EnvelopeMeta` (that broke the workflow typecheck).
+3. Empty-`performanceId` ticket request returned a broken result; now 409. Manifest is built before the produce so a failure does not leave a half-applied sync.
+4. Hostile ids (`constructor`, `__proto__`) in the fold: own-property guards (`hasOwn`) + hostile-id specs; codec int range guards; NaN/non-finite guards in the scanner (`acked`, `applyManifest`).
+5. `ticketId = orderId:seatId` contains `:`, which `SAFE_ID` rejects: the gateway validates ticketId as two `SAFE_ID` parts joined by one `:`.
+6. Invalid-credential scans have no trustworthy ticketId: device outbox entries carry `''`; the gateway substitutes `invalid:<gateId>-<deviceSeq>` before producing (gate-codec rejects empty ids).
+7. Redis projection: no `HINCRBY` (redelivery would double count); every scan stored under its own `gateId#deviceSeq` field, counts derived at read time, min-`scannedAtMs` merge atomic in Lua. Fold keeps min timestamp on a conflicting redelivery of the same identity (commutativity).
+8. Tie-break (`scannedAtMs`, `gateId`, `deviceSeq`) and min-merge are proven by a mutation-checked e2e (unconditional HSET + deviceSeq-before-gateId made scenarios 6 and 7 fail).
+9. The projector `test/` was never typechecked (added `tsconfig.spec.json`) and `tools/scripts` had no typecheck (added; it also typechecks the Node bench baseline, which passed). The projector vitest config needs `fileParallelism: false` (two spawning specs on port 3002).
+10. `ensureTopics` is now unconditional at api-gateway startup (so `scans.v1` exists), which makes a broker outage fatal at boot.
+
+OPEN, parked (not fixed): see `CLAUDE.md` § STATE Gaps (Phase 8). Main ones: shared gate key unbound to `gateId`; no key rotation; no pre-Phase-8 tickets; clock skew can mislabel `first`; no web UI; duplicates never acted on; truncation caps partial; revoked set unbounded; locale-dependent Lua string compare; gate-report not a consistent snapshot; unauthenticated tickets route; no Nest app-boot test; gate-sim not in the e2e; 
 - Earlier phases' items unchanged.
 
 ## Results log

@@ -26,6 +26,8 @@ import { newIdempotencyCache, readSnapshot, writeSnapshot } from './snapshot-sto
 
 const SNAPSHOT_INTERVAL = 500;
 const IDEMPOTENCY_CACHE_CAPACITY = 10_000;
+// Test-only override (saga e2e): a run-scoped events topic so the setup never replays dev history.
+const eventsTopic = process.env['SEAT_WRITER_EVENTS_TOPIC'] ?? EVENTS_TOPIC;
 
 @Injectable()
 export class WriterService implements OnModuleInit, OnModuleDestroy {
@@ -77,7 +79,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
 
     await replayPartitionToEnd({
       brokers: this.brokers,
-      topic: EVENTS_TOPIC,
+      topic: eventsTopic,
       partition,
       fromOffset,
       onMessage: (message: Message) => {
@@ -151,7 +153,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
             correlationId: envelope.correlationId,
             causationId: envelope.eventId,
           });
-          lastOffset = await this.producer.send(EVENTS_TOPIC, keyForEvent(event), packed, partition);
+          lastOffset = await this.producer.send(eventsTopic, keyForEvent(event), packed, partition);
         }
         this.lastEventOffset.set(partition, lastOffset);
 

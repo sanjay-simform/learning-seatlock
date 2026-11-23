@@ -13,7 +13,7 @@
 
 import type { SagaEvent } from '@seatlock/domain';
 import type { Message, Redis } from '@seatlock/messaging';
-import { orderRedisKey, unpackEnvelope } from '@seatlock/messaging';
+import { orderRedisKey, orderRevokedRedisKey, unpackEnvelope } from '@seatlock/messaging';
 import { decodeSagaEvent } from '@seatlock/checkout-codec';
 import { createLogger, runWithCorrelation } from '@seatlock/logging';
 
@@ -29,7 +29,7 @@ export function orderFields(event: SagaEvent, occurredAtMs: number): Record<stri
     case 'ConfirmRequested':
       return { status: 'PAID', updatedAtMs };
     case 'OrderConfirmed':
-      return { status: 'CONFIRMED', updatedAtMs };
+      return { status: 'CONFIRMED', seatIds: JSON.stringify(event.seatIds), updatedAtMs };
     case 'PaymentFailed':
       return { status: 'PAYMENT_FAILED', updatedAtMs };
     case 'RefundRequested':
@@ -63,6 +63,8 @@ export function createOrdersProjectionHandler(redis: Redis): (message: Message) 
     await runWithCorrelation({ correlationId: envelope.correlationId, causationId: envelope.eventId }, async () => {
       const fields = orderFields(event, Number(envelope.occurredAtMs));
       if (fields) await redis.hset(orderRedisKey(event.orderId), fields);
+      // OrderRef carries performanceId, so no order lookup is needed. SADD is idempotent.
+      if (event.type === 'OrderRefunded') await redis.sadd(orderRevokedRedisKey(event.performanceId), event.orderId);
       log.info({ eventType: event.type, orderId: event.orderId }, 'projected (orders)');
     });
   };

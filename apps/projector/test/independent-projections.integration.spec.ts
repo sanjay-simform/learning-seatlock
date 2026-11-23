@@ -262,7 +262,7 @@ describe('independent Redis/Postgres projections', () => {
       { type: 'PaymentRequested', ...ref, attempt: 1 },
       { type: 'PaymentSucceeded', ...ref },
       { type: 'ConfirmRequested', ...ref, holdId },
-      { type: 'OrderConfirmed', ...ref },
+      { type: 'OrderConfirmed', ...ref, seatIds: ['A-1'] },
     ];
     // Per the Task 2 ruling: ReservationConfirmed / PerformanceCancelled were never projected live.
     const seatEvents: DomainEvent[] = [

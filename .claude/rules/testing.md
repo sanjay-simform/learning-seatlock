@@ -29,12 +29,16 @@ Postgres. Covers what only breaks in the real thing:
 - checkout saga (`apps/workflow/test/saga.e2e.spec.ts`): spawns real seat-writer + projector + workflow, 11 scenarios
   (payment ok/decline/flaky/timeout/lost/slow/dup, workflow SIGKILL mid-order, 20-order mass refund, stuck refund + DLQ
   requeue). Run: `pnpm nx test workflow` (needs `infra` + `queues` up, ports 3002-3004 free). ~140s for the file, ~38s of it the
-  retry-exhaustion scenario; setup catch-up grows as events.v1 accumulates test performances.
+  retry-exhaustion scenario; events/snapshots topics are run-scoped (`SEAT_WRITER_EVENTS_TOPIC`, `SEAT_WRITER_SNAPSHOTS_TOPIC`, `WORKFLOW_EVENTS_TOPIC`, `PROJECTOR_EVENTS_TOPIC`), so setup never replays dev history; commands.v1 is still shared.
 - waiting room (`apps/workflow/test/waiting-room.e2e.spec.ts`): spawns real workflow + projector on run-scoped topics/groups
   (empty sink topic stands in for events.v1, so no shared history replay), 4 scenarios (FIFO + backpressure over 50 joins, admission expiry,
   workflow SIGKILL mid-queue incl. duplicate join, frozen read model + projection rebuild from zero). Run:
   `pnpm nx test workflow --skip-nx-cache` (needs `infra` + `queues` up, ports 3002/3003 free). ~53s for the file. Asserts on facts replayed
   from the run topic and Redis `wr:*` state, not logs; does not import api-gateway (token covered by its unit specs).
+- gate reconciliation (`apps/projector/test/gate-reconcile.e2e.spec.ts`): spawns real projector + api-gateway (run-scoped scans topic + gate
+  group, private events/saga/waiting-room topics), in-test `libs/gate-scanner` devices, orders seeded into Redis. 7 scenarios: partition
+  (A-then-B == B-then-A report), revocation after manifest, lost-ack resend, tampered credential, rebuild from zero (keys + report identical).
+  Run: `NX_SKIP_NX_CACHE=true pnpm nx test projector` (ports 3000/3002 free). ~38s for the file (projector target ~98-105s uncached). The projector vitest config sets `fileParallelism: false` (both spawning specs use port 3002) and `tools/scripts` is now typechecked (`@seatlock/scripts:typecheck`, incl. the Node bench baseline). Tie-break and min-merge scenarios were mutation-checked (unconditional HSET + deviceSeq-before-gateId comparison make them fail). CLI twin: `tools/scripts/src/gate-sim.ts`.
 - replay: drop a read model, reset the group, rebuild, assert identical state
 - redelivery: publish the same event twice, assert the projection is unchanged
 - writer restart mid-flight: assert no oversell and no lost command

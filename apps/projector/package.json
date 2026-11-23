@@ -86,6 +86,7 @@
     "rxjs": "^7.8.0",
     "tslib": "^2.3.0",
     "@seatlock/checkout-codec": "workspace:*",
+    "@seatlock/gate-codec": "workspace:*",
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
     "@seatlock/persistence": "workspace:*",
@@ -95,6 +96,7 @@
   "devDependencies": {
     "@nestjs/testing": "^11.0.0",
     "@seatlock/contracts": "workspace:*",
-    "@seatlock/domain": "workspace:*"
+    "@seatlock/domain": "workspace:*",
+    "@seatlock/gate-scanner": "workspace:*"
   }
 }

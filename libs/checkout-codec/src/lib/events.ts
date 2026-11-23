@@ -49,7 +49,7 @@ export function encodeSagaEvent(event: SagaEvent, meta: EnvelopeMeta): PackedEnv
     case 'ConfirmRequested':
       return packEnvelope(ConfirmRequestedSchema, create(ConfirmRequestedSchema, { ...ref, holdId: event.holdId }), meta);
     case 'OrderConfirmed':
-      return packEnvelope(OrderConfirmedSchema, create(OrderConfirmedSchema, ref), meta);
+      return packEnvelope(OrderConfirmedSchema, create(OrderConfirmedSchema, { ...ref, seatIds: [...event.seatIds] }), meta);
     case 'RefundRequested':
       return packEnvelope(
         RefundRequestedSchema,
@@ -106,7 +106,7 @@ export function decodeSagaEvent(envelope: Envelope): SagaEvent | undefined {
     }
     case OrderConfirmedSchema.typeName: {
       const m = unpackPayload(envelope, OrderConfirmedSchema);
-      return { type: 'OrderConfirmed', orderId: m.orderId, performanceId: m.performanceId };
+      return { type: 'OrderConfirmed', orderId: m.orderId, performanceId: m.performanceId, seatIds: m.seatIds };
     }
     case RefundRequestedSchema.typeName: {
       const m = unpackPayload(envelope, RefundRequestedSchema);

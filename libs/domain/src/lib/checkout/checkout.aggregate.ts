@@ -123,7 +123,7 @@ export function decide(state: SagaState, input: SagaInput): readonly SagaEvent[]
     case 'ReservationConfirmed':
       return ordersOf(state, input.performanceId, input.holdId)
         .filter(([, o]) => o.status === 'PAID')
-        .map(([orderId]) => ({ type: 'OrderConfirmed', orderId, performanceId: input.performanceId }));
+        .map(([orderId]) => ({ type: 'OrderConfirmed', orderId, performanceId: input.performanceId, seatIds: input.seatIds }));
 
     case 'HoldConfirmRejected':
       return ordersOf(state, input.performanceId, input.holdId)

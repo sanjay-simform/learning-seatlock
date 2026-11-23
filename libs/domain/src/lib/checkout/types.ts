@@ -158,6 +158,8 @@ export interface ConfirmRequested extends OrderRef {
 }
 export interface OrderConfirmed extends OrderRef {
   readonly type: 'OrderConfirmed';
+  /** Seats of the confirmed hold, from the ReservationConfirmed input (same order). */
+  readonly seatIds: readonly string[];
 }
 export interface RefundRequested extends OrderRef {
   readonly type: 'RefundRequested';

@@ -18,9 +18,6 @@
   "exclude": ["eslint.config.js", "eslint.config.cjs", "eslint.config.mjs"],
   "references": [
     {
-      "path": "../../libs/checkout-codec/tsconfig.lib.json"
-    },
-    {
       "path": "../../libs/waiting-room-codec/tsconfig.lib.json"
     },
     {
@@ -34,6 +31,15 @@
     },
     {
       "path": "../../libs/logging/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/gate-codec/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/checkout-codec/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/gate-scanner/tsconfig.lib.json"
     },
     {
       "path": "../../libs/domain/tsconfig.lib.json"

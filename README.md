@@ -8,8 +8,8 @@ Everything is self-hosted and open source; it runs on ~6GB RAM.
 
 ## Status
 
-Phases 1–7 of 9 done (thin slice, write hardening, projections, work queues, checkout saga,
-waiting room, telemetry). Next: Phase 8 (gate scanning). Details: `.claude/rules/roadmap.md`.
+Phases 1–8 of 9 built (thin slice, write hardening, projections, work queues, checkout saga,
+waiting room, telemetry, gate scanning). Next: Phase 9 (scale + chaos). Details: `.claude/rules/roadmap.md`.
 
 ## Services
 

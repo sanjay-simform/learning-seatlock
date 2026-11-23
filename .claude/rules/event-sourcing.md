@@ -127,6 +127,18 @@ single writer per partition (commands on `waiting-room-commands.v1`, facts on `w
   overwrite each other (review caught the unguarded version).
 - Restore = replay `waiting-room.v1` partition from 0 (no snapshots), folding every fact. Time is host clock in the command (`nowMs`), never read in `decide`.
 
+## Gate scanning (a commutative projection, no host)
+
+Tickets are derived, never stored: `ticketId = "${orderId}:${seatId}"` from `OrderConfirmed.seatIds` (Phase 8 field; pre-Phase-8 orders have none, so no tickets), credential signed on read
+(Ed25519, `libs/ticket-credential`). `OrderRefunded` = revocation (projection set `order:perf:<pid>:revoked`).
+- Scan fact `TicketScanned {performanceId, ticketId, gateId, deviceSeq, scannedAtMs, outcome}` on `scans.v1`; identity = `(gateId, deviceSeq)`. The device decides offline; only `ACCEPTED` counts as an entry.
+- Fold `gateMachine` (`libs/domain/src/lib/gate`, `{initial, apply}`, no `decide`): per ticket a set of accepted entries keyed `${gateId}#${deviceSeq}`; commutative + idempotent, so arrival order and redelivery do not matter
+  (property test over 40320 permutations). No single writer, no host, no snapshots: it runs as the projector's `gate-redis` group and is rebuildable from zero.
+- `first` = min by `(scannedAtMs, gateId, deviceSeq)` (tie-break order is load-bearing); status `ENTERED` (1 entry) / `DUPLICATE_ENTRY` (>1). Same identity redelivered with a different timestamp: min `scannedAtMs` wins (keeps commutativity; Redis side is an atomic Lua HSET-if-lower).
+- No accumulating counters in Redis (redelivery would double count): every scan, accepted or rejected, is stored under its own `gateId#deviceSeq` field; counts are derived at read time.
+- `scannedAfterRevocation` (gate-report) = ticket entered AND its order is currently revoked; derived at read time, not stored.
+- Skew limit: a device with a skewed clock can mislabel which scan was `first`; the duplicate flag is symmetric and unaffected. Duplicates are only reported, never acted on.
+
 ## Telemetry windows (not an event-sourced aggregate)
 
 `apps/telemetry` derives rollups + bot scores from `seatlock.telemetry.v1`; no `decide`/`apply` contract, no snapshots.

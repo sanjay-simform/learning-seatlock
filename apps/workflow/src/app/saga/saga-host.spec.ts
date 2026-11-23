@@ -126,7 +126,7 @@ describe('SagaHost', () => {
 
     calls.length = 0;
     await host.handleMessage(seatMsg({ type: 'ReservationConfirmed', performanceId: 'perf', seatIds: ['A-1'], holdId: 'h1' }));
-    expect(calls.map((c) => [c[0], c[2]])).toEqual([['append', [{ type: 'OrderConfirmed', orderId: 'o1', performanceId: 'perf' }]]]);
+    expect(calls.map((c) => [c[0], c[2]])).toEqual([['append', [{ type: 'OrderConfirmed', orderId: 'o1', performanceId: 'perf', seatIds: ['A-1'] }]]]);
     expect(host.status().orders).toEqual({ CONFIRMED: 1 });
   });
 

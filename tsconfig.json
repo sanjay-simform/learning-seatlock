@@ -44,6 +44,18 @@
     },
     {
       "path": "./libs/waiting-room-codec"
+    },
+    {
+      "path": "./libs/gate-codec"
+    },
+    {
+      "path": "./libs/ticket-credential"
+    },
+    {
+      "path": "./libs/gate-scanner"
+    },
+    {
+      "path": "./tools/scripts"
     }
   ],
   "compilerOptions": {}

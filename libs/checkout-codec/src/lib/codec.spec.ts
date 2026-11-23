@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import {
+  OrderConfirmedSchema,
   ChargeTaskSchema,
   OrderFailedSchema,
   PaymentFailedSchema,
@@ -88,7 +89,7 @@ describe('saga event codec', () => {
     { type: 'PaymentFailed', ...ref, reason: 'DECLINED' },
     { type: 'PaymentUnknown', ...ref },
     { type: 'ConfirmRequested', ...ref, holdId: 'h-1' },
-    { type: 'OrderConfirmed', ...ref },
+    { type: 'OrderConfirmed', ...ref, seatIds: ['A-1', 'A-2'] },
     { type: 'RefundRequested', ...ref, reason: 'PAYMENT_UNKNOWN' },
     { type: 'RefundRequested', ...ref, reason: 'PERFORMANCE_CANCELLED' },
     { type: 'OrderRefunded', ...ref },
@@ -114,6 +115,11 @@ describe('saga event codec', () => {
     expect(() => decodeSagaEvent(badEvent(OrderFailedSchema, create(OrderFailedSchema, { ...ref, reason: 'X' })))).toThrow(
       SagaCodecError,
     );
+  });
+
+  it('decodes an old OrderConfirmed fact without seatIds to []', () => {
+    const env = unpackEnvelope(packEnvelope(OrderConfirmedSchema, create(OrderConfirmedSchema, ref), meta).bytes);
+    expect(decodeSagaEvent(env)).toEqual({ type: 'OrderConfirmed', ...ref, seatIds: [] });
   });
 
   it('returns undefined for an unknown type', () => {

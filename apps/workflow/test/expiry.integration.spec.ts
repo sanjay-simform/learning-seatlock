@@ -15,7 +15,6 @@ import type { Command, DomainEvent } from '@seatlock/domain';
 import {
   COMMANDS_TOPIC,
   DEV_PARTITION_COUNT,
-  EVENTS_TOPIC,
   EventConsumer,
   KafkaProducer,
   WorkQueue,
@@ -41,6 +40,9 @@ const SAGA_PURPOSE = `saga-${RUN_ID}`;
 // ...and run-scoped saga topics: this test must never touch the shared saga.v1 / saga-commands.v1.
 const SAGA_TOPIC = `seatlock.test.saga.${RUN_ID}`;
 const SAGA_COMMANDS_TOPIC = `seatlock.test.saga-commands.${RUN_ID}`;
+// ...and private events/snapshots, so setup never replays the shared events.v1 history.
+const EVENTS_TOPIC = `seatlock.test.events.${RUN_ID}`;
+const SNAPSHOTS_TOPIC = `seatlock.test.snapshots.${RUN_ID}`;
 const meta = { correlationId: RUN_ID, causationId: RUN_ID };
 
 interface Seen {
@@ -95,6 +97,7 @@ function startWorkflow(): ChildProcess {
     WORK_QUEUE_PREFIX: PREFIX,
     WORKFLOW_GROUP_PURPOSE: WORKFLOW_PURPOSE,
     WORKFLOW_SAGA_GROUP_PURPOSE: SAGA_PURPOSE,
+    WORKFLOW_EVENTS_TOPIC: EVENTS_TOPIC,
     WORKFLOW_SAGA_TOPIC: SAGA_TOPIC,
     WORKFLOW_SAGA_COMMANDS_TOPIC: SAGA_COMMANDS_TOPIC,
   });
@@ -118,6 +121,8 @@ describe('hold expiry end to end', () => {
 
   // Same partition count as events.v1: the saga consumer co-partitions them (and asserts it).
   beforeAll(async () => {
+    await createTopic(brokers(), EVENTS_TOPIC, DEV_PARTITION_COUNT);
+    await createTopic(brokers(), SNAPSHOTS_TOPIC, DEV_PARTITION_COUNT);
     await createTopic(brokers(), SAGA_TOPIC, DEV_PARTITION_COUNT);
     await createTopic(brokers(), SAGA_COMMANDS_TOPIC, DEV_PARTITION_COUNT);
   });
@@ -137,6 +142,8 @@ describe('hold expiry end to end', () => {
       await deleteConsumerGroup(brokers(), consumerGroup('workflow', SAGA_PURPOSE));
     }
     if (readerStarted) await deleteConsumerGroup(brokers(), READER_GROUP);
+    await deleteTopic(brokers(), EVENTS_TOPIC);
+    await deleteTopic(brokers(), SNAPSHOTS_TOPIC);
     await deleteTopic(brokers(), SAGA_TOPIC);
     await deleteTopic(brokers(), SAGA_COMMANDS_TOPIC);
   }, 60_000);
@@ -157,7 +164,11 @@ describe('hold expiry end to end', () => {
     await reader.start();
     readerStarted = true;
     let t = Date.now();
-    writer = spawnService('@seatlock/seat-writer', { PORT: String(WRITER_PORT) });
+    writer = spawnService('@seatlock/seat-writer', {
+      PORT: String(WRITER_PORT),
+      SEAT_WRITER_EVENTS_TOPIC: EVENTS_TOPIC,
+      SEAT_WRITER_SNAPSHOTS_TOPIC: SNAPSHOTS_TOPIC,
+    });
     // /health is up before partitions are restored; wait for readiness, not liveness.
     // Up to ~6s extra if a previous run SIGKILLed a writer (dead member's session timeout).
     await waitFor(

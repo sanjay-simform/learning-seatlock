@@ -280,6 +280,9 @@ importers:
       '@seatlock/checkout-codec':
         specifier: workspace:*
         version: link:../../libs/checkout-codec
+      '@seatlock/gate-codec':
+        specifier: workspace:*
+        version: link:../../libs/gate-codec
       '@seatlock/logging':
         specifier: workspace:*
         version: link:../../libs/logging

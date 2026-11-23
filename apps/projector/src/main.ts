@@ -1,4 +1,4 @@
-// Four independent Kafka consumer groups (seatmap-postgres/-redis, orders-redis, waiting-room-redis), one per read model, so either can be
+// Five independent Kafka consumer groups (seatmap-postgres/-redis, orders-redis, waiting-room-redis, gate-redis), one per read model, so either can be
 // dropped and rebuilt without touching the other -- see
 // docs/specs/phase-3-independent-projections.md. Deliberately NOT Nest's Kafka
 // transport: connectMicroservice() binds every @EventPattern handler in the
@@ -8,11 +8,12 @@
 
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { EVENTS_TOPIC, EventConsumer, SAGA_TOPIC, WAITING_ROOM_TOPIC, consumerGroup, createRedisClient, ensureTopics } from '@seatlock/messaging';
+import { EVENTS_TOPIC, EventConsumer, SAGA_TOPIC, SCANS_TOPIC, WAITING_ROOM_TOPIC, consumerGroup, createRedisClient, ensureTopics } from '@seatlock/messaging';
 import { createDataSource, seatProjectionRepository } from '@seatlock/persistence';
 import { AppModule } from './app/app.module.js';
 import { createPostgresProjectionHandler } from './app/postgres-projection.js';
 import { createOrdersProjectionHandler } from './app/orders-projection.js';
+import { createGateProjectionHandler } from './app/gate-projection.js';
 import { createWaitingRoomProjectionHandler } from './app/waiting-room-projection.js';
 import { createRedisProjectionHandler } from './app/redis-projection.js';
 
@@ -60,13 +61,20 @@ async function bootstrap() {
     topic: waitingRoomTopic,
     onMessage: createWaitingRoomProjectionHandler(redis),
   });
-  await Promise.all([postgresConsumer.start(), redisConsumer.start(), ordersConsumer.start(), waitingRoomConsumer.start()]);
-  Logger.log(`projector consuming ${topic} + ${sagaTopic} + ${waitingRoomTopic} from ${brokers} on four independent groups`);
+  const scansTopic = process.env['PROJECTOR_SCANS_TOPIC'] ?? SCANS_TOPIC;
+  const gateConsumer = new EventConsumer({
+    brokers,
+    groupId: consumerGroup('projector', process.env['PROJECTOR_GATE_GROUP_PURPOSE'] ?? 'gate-redis'),
+    topic: scansTopic,
+    onMessage: createGateProjectionHandler(redis),
+  });
+  await Promise.all([postgresConsumer.start(), redisConsumer.start(), ordersConsumer.start(), waitingRoomConsumer.start(), gateConsumer.start()]);
+  Logger.log(`projector consuming ${topic} + ${sagaTopic} + ${waitingRoomTopic} + ${scansTopic} from ${brokers} on five independent groups`);
 
   const app = await NestFactory.create(AppModule);
 
   const shutdown = async () => {
-    await Promise.all([postgresConsumer.stop(), redisConsumer.stop(), ordersConsumer.stop(), waitingRoomConsumer.stop(), dataSource.destroy()]);
+    await Promise.all([postgresConsumer.stop(), redisConsumer.stop(), ordersConsumer.stop(), waitingRoomConsumer.stop(), gateConsumer.stop(), dataSource.destroy()]);
     redis.disconnect();
     process.exit(0);
   };

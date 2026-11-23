@@ -9,6 +9,7 @@ Read-model consumers. Writes Postgres + Redis; never commands, never business de
 | `seatlock.projector.seatmap-redis` | events.v1 | seat-map hash |
 | `seatlock.projector.orders-redis` | saga.v1 | `order:<orderId>` hash (status, performanceId, holdId, updatedAtMs) |
 | `seatlock.projector.waiting-room-redis` | waiting-room.v1 | zset `wr:<perf>:queue` (WAITING, score seq) + hash `wr:ticket:<perf>:<ticket>` |
+| `seatlock.projector.gate-redis` | scans.v1 | `gate:<perf>:scans` hash (`gateId#deviceSeq` -> outcome), `gate:<perf>:ticket:<id>` hash (accepted `gateId#deviceSeq` -> min scannedAtMs), sets `gate:<perf>:entered` / `:duplicates` |
 
 Each is droppable/rebuildable alone (`deleteConsumerGroup` + restart). See
 `docs/specs/phase-3-independent-projections.md`.
@@ -25,8 +26,13 @@ The hash may transiently reflect a partial saga decision group (only divergent c
 One atomic Lua script per fact with a status-rank guard (WAITING < ADMITTED < LEFT/EXPIRED): duplicates and stale
 facts never regress a ticket or overwrite a terminal status. Spec runs against live Redis. `WaitingRoomCodecError` rethrown.
 
+## Gate projection (`gate-projection.ts`)
+No counters (a redelivery would double count): one atomic Lua script per fact, keyed by fact identity; counts are derived at read time
+(api-gateway `gate-report`). HSET-if-lower keeps min scannedAtMs; scans hash keeps the smallest outcome string so ACCEPTED is never masked.
+Order/redelivery independent, cross-checked against the domain fold in the live-Redis spec. `GateCodecError` rethrown.
+
 ## Test overrides
-`PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC`, `PROJECTOR_WAITING_ROOM_TOPIC` (private topics for integration tests), `PROJECTOR_WAITING_ROOM_GROUP_PURPOSE` (default `waiting-room-redis`; run-scoped group so a rebuild test never resets the shared one).
+`PROJECTOR_EVENTS_TOPIC`, `PROJECTOR_SAGA_TOPIC`, `PROJECTOR_WAITING_ROOM_TOPIC` (private topics for integration tests), `PROJECTOR_SCANS_TOPIC`, `PROJECTOR_GATE_GROUP_PURPOSE` (default `gate-redis`), `PROJECTOR_WAITING_ROOM_GROUP_PURPOSE` (default `waiting-room-redis`; run-scoped group so a rebuild test never resets the shared one).
 `main.ts` calls `ensureTopics` so a missing saga topic never breaks subscribe.
 
 ## Gotchas

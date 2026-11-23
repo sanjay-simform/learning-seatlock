@@ -33,3 +33,23 @@ export function waitingRoomQueueKey(performanceId: string): string {
 export function waitingRoomTicketKey(performanceId: string, ticketId: string): string {
   return `wr:ticket:${performanceId}:${ticketId}`;
 }
+
+/** Gate scans of a performance (a Hash: field `gateId#deviceSeq` -> outcome, audit + rejection counts). */
+export function gateScansKey(performanceId: string): string {
+  return `gate:${performanceId}:scans`;
+}
+
+/** Accepted entries of one ticket (a Hash: field `gateId#deviceSeq` -> scannedAtMs, min wins). */
+export function gateTicketKey(performanceId: string, ticketId: string): string {
+  return `gate:${performanceId}:ticket:${ticketId}`;
+}
+
+/** Tickets with more than one accepted entry (a Set of ticketIds). */
+export function gateDuplicatesKey(performanceId: string): string {
+  return `gate:${performanceId}:duplicates`;
+}
+
+/** Tickets with at least one accepted entry (a Set of ticketIds). */
+export function gateEnteredKey(performanceId: string): string {
+  return `gate:${performanceId}:entered`;
+}

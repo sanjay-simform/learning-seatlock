@@ -26,7 +26,7 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `RefundGaveUp`); `CancelPerformance` goes to `commands.v1` (seat-writer) |
 | `seatlock.waiting-room-commands.v1` | `performanceId` | 6 (dev) | 7d — waiting-room inputs (`JoinQueue`, `LeaveQueue` from api-gateway; `AdmitTick` from the workflow host's own timer) |
 | `seatlock.waiting-room.v1` | `performanceId` | 6 (dev) | infinite — waiting-room facts (`QueueJoined`, `TicketAdmitted`, `TicketLeft`, `AdmissionExpired`; workflow-written, restore source) |
-| `seatlock.scans.v1` | `performanceId` | 6 (dev) | infinite — gate scan facts (`TicketScanned`, Phase 8) |
+| `seatlock.scans.v1` | `performanceId` | 6 (dev) | infinite — gate scan facts (`TicketScanned`, Phase 8); written by api-gateway (`POST /gates/:gateId/sync`), read by projector group `seatlock.projector.gate-redis` |
 
 Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
 commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the
@@ -167,6 +167,8 @@ route and log without deserializing the payload.
 - **Go producer (franz-go 1.19.5) defaults differ from librdkafka**: idempotent, snappy, linger 0 (librdkafka: not idempotent, no compression, `linger.ms` 5). Neither side sets them; it matters when comparing Go vs Node throughput. Every telemetry produce passes an explicit partition: FNV-1a parity with TS `partitionForKey`, golden vectors shared in `libs/messaging/src/lib/partition-key.golden.json` (tested on both sides).
 - Ingest envelopes set `causationId` = `eventId` (no cause upstream of the browser event).
 - **Go deps/toolchain**: Go 1.24.5; pgx >= 5.13 / kadm >= 1.20 need Go 1.25+ and `GOTOOLCHAIN=auto` silently rewrites `go.mod`. Deps are pinned; use `GOTOOLCHAIN=local` for `go get` (see `apps/telemetry/CLAUDE.md`).
+
+- **Gate scans (Phase 8)**: `scans.v1` produce passes an explicit partition (`partitionForKey(performanceId)`); no producer idempotence/fencing, safe because the fold is commutative and idempotent on `(gateId, deviceSeq)`. Envelope `causationId` is optional via `PackMeta` (a scan has no upstream cause; `EnvelopeMeta` stays required for everything else) and defaults to the `correlationId`. api-gateway calls `ensureTopics` at startup (unconditional, so a broker outage now fails boot); `scans.v1` is create-only like the rest. Test-only overrides: `API_GATEWAY_SCANS_TOPIC`, `PROJECTOR_SCANS_TOPIC`, `PROJECTOR_GATE_GROUP_PURPOSE`.
 
 ## Consumer rules
 

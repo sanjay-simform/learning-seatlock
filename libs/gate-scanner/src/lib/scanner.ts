@@ -25,8 +25,8 @@ export interface Scanner {
   readonly nextSeq: number;
   /** Ascending deviceSeq, gapless from the oldest unacked entry. */
   readonly outbox: readonly OutboxEntry[];
-  /** `performanceId|ticketId` (verified ids never contain '|'). Sets, so ids like `__proto__` are plain strings. */
-  readonly accepted: ReadonlySet<string>;
+  /** performanceId -> accepted ticketIds. Maps/Sets, so ids like `__proto__` are plain strings and nothing is concatenated. */
+  readonly accepted: ReadonlyMap<string, ReadonlySet<string>>;
   /** Revoked ticket ids from the latest manifest. */
   readonly revoked: ReadonlySet<string>;
   readonly manifestAtMs: number;
@@ -38,7 +38,7 @@ export function createScanner(opts: { gateId: string; publicKeyPem: string }): S
     publicKeyPem: opts.publicKeyPem,
     nextSeq: 1,
     outbox: [],
-    accepted: new Set(),
+    accepted: new Map(),
     revoked: new Set(),
     manifestAtMs: 0,
   };
@@ -53,12 +53,11 @@ export function scan(
   const claims = verifyTicket(s.publicKeyPem, credential);
   const valid = claims !== undefined && claims.performanceId === performanceId;
   const ticketId = valid ? claims.ticketId : '';
-  const key = `${performanceId}|${ticketId}`;
 
   let outcome: ScanOutcome;
   if (!valid) outcome = 'REJECTED_INVALID';
   else if (s.revoked.has(ticketId)) outcome = 'REJECTED_REVOKED';
-  else if (s.accepted.has(key)) outcome = 'REJECTED_DUPLICATE_LOCAL';
+  else if (s.accepted.get(performanceId)?.has(ticketId)) outcome = 'REJECTED_DUPLICATE_LOCAL';
   else outcome = 'ACCEPTED';
 
   const entry: OutboxEntry = {
@@ -69,8 +68,12 @@ export function scan(
     scannedAtMs: nowMs,
     outcome,
   };
-  // ponytail: copy-on-write set is O(n) per accepted scan; fine for one gate's tickets, use a persistent set if not.
-  const accepted = outcome === 'ACCEPTED' ? new Set(s.accepted).add(key) : s.accepted;
+  // ponytail: outbox is copied on every scan (rejects too) and accepted on every accept; acked never prunes
+  // accepted. Ceiling = a few ms/scan at 20-50k tickets; use mutable-owned state or a persistent structure past that.
+  const accepted =
+    outcome === 'ACCEPTED'
+      ? new Map(s.accepted).set(performanceId, new Set(s.accepted.get(performanceId)).add(ticketId))
+      : s.accepted;
   return [{ ...s, nextSeq: s.nextSeq + 1, outbox: [...s.outbox, entry], accepted }, outcome];
 }
 
@@ -79,11 +82,12 @@ export function pendingBatch(s: Scanner, max: number): OutboxEntry[] {
 }
 
 export function acked(s: Scanner, upToSeq: number): Scanner {
+  if (!Number.isFinite(upToSeq)) return s;
   const outbox = s.outbox.filter((e) => e.deviceSeq > upToSeq);
   return outbox.length === s.outbox.length ? s : { ...s, outbox };
 }
 
 export function applyManifest(s: Scanner, m: Manifest): Scanner {
-  if (m.generatedAtMs < s.manifestAtMs) return s;
+  if (!Number.isFinite(m.generatedAtMs) || !(m.generatedAtMs >= s.manifestAtMs)) return s;
   return { ...s, revoked: new Set(m.revoked), manifestAtMs: m.generatedAtMs };
 }

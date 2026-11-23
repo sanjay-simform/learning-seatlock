@@ -24,7 +24,7 @@ function run(s: Scanner, credential: string, nowMs = 1000, perf = P): [Scanner, 
 }
 
 function snapshot(s: Scanner): string {
-  return JSON.stringify({ ...s, accepted: [...s.accepted], revoked: [...s.revoked] });
+  return JSON.stringify({ ...s, accepted: [...s.accepted].map(([k, v]) => [k, [...v]]), revoked: [...s.revoked] });
 }
 
 describe('outcomes', () => {
@@ -174,5 +174,64 @@ describe('offline partition', () => {
     s = acked(s, b[b.length - 1]!.deviceSeq);
     expect(s.outbox.map((e) => e.deviceSeq)).toEqual(Array.from({ length: 52 }, (_, i) => i + 51));
     expect(run(s, cred('t102'), 103)[0].nextSeq).toBe(104);
+  });
+});
+
+describe('guards and edge cases', () => {
+  it('acked ignores NaN/Infinity', () => {
+    const [s] = run(fresh(), cred('t1'));
+    expect(acked(s, NaN)).toBe(s);
+    expect(acked(s, Infinity)).toBe(s);
+    expect(acked(s, -Infinity)).toBe(s);
+  });
+
+  it('applyManifest ignores non-finite timestamps and does not get poisoned', () => {
+    const s1 = applyManifest(fresh(), { revoked: ['a'], generatedAtMs: 100 });
+    for (const t of [NaN, Infinity, -Infinity]) expect(applyManifest(s1, { revoked: ['x'], generatedAtMs: t })).toBe(s1);
+    const s2 = applyManifest(fresh(), { revoked: ['a'], generatedAtMs: NaN });
+    expect(s2.manifestAtMs).toBe(0);
+    expect(applyManifest(s1, { revoked: ['b'], generatedAtMs: 50 })).toBe(s1);
+  });
+
+  it('pendingBatch with 0 or negative max is empty', () => {
+    const [s] = run(fresh(), cred('t1'));
+    expect(pendingBatch(s, 0)).toEqual([]);
+    expect(pendingBatch(s, -1)).toEqual([]);
+  });
+
+  it('dedup is per (performanceId, ticketId); a "|" in performanceId cannot collide', () => {
+    let s = fresh();
+    expect(run(s, cred('t'), 1, P)[1]).toBe('ACCEPTED');
+    [s] = run(s, cred('t'), 1, P);
+    expect(run(s, cred('t', 'perf-2'), 2, 'perf-2')[1]).toBe('ACCEPTED');
+    const [s2, o] = run(s, cred('t'), 3, 'a|b');
+    expect(o).toBe('REJECTED_INVALID');
+    expect(run(s2, cred('c', 'a'), 4, 'a')[1]).toBe('ACCEPTED');
+    expect(s2.accepted.get('a|b')).toBeUndefined();
+  });
+
+  it('revoked ticket scanned twice -> REVOKED both times', () => {
+    let s = applyManifest(fresh(), { revoked: ['t1'], generatedAtMs: 1 });
+    let o: ScanOutcome;
+    [s, o] = run(s, cred('t1'));
+    expect(o).toBe('REJECTED_REVOKED');
+    [s, o] = run(s, cred('t1'));
+    expect(o).toBe('REJECTED_REVOKED');
+    expect(s.outbox.map((e) => e.outcome)).toEqual(['REJECTED_REVOKED', 'REJECTED_REVOKED']);
+  });
+
+  it('accepted, then revoked by manifest, then rescanned -> REVOKED', () => {
+    let [s] = run(fresh(), cred('t1'));
+    s = applyManifest(s, { revoked: ['t1'], generatedAtMs: 5 });
+    const [s2, o] = run(s, cred('t1'));
+    expect(o).toBe('REJECTED_REVOKED');
+    expect(s2.outbox.map((e) => e.outcome)).toEqual(['ACCEPTED', 'REJECTED_REVOKED']);
+  });
+
+  it('stale manifest after a newer one leaves the newer revoked set intact', () => {
+    let s = applyManifest(fresh(), { revoked: ['new'], generatedAtMs: 200 });
+    s = applyManifest(s, { revoked: ['old'], generatedAtMs: 100 });
+    expect([...s.revoked]).toEqual(['new']);
+    expect(run(s, cred('new'))[1]).toBe('REJECTED_REVOKED');
   });
 });

@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "nx": {
-    "tags": ["type:app"]
+    "tags": [
+      "type:app"
+    ]
   },
   "dependencies": {
     "@seatlock/contracts": "workspace:*",
     "@seatlock/domain": "workspace:*",
+    "@seatlock/gate-scanner": "workspace:*",
     "@seatlock/logging": "workspace:*",
     "@seatlock/messaging": "workspace:*",
     "@seatlock/seat-map-codec": "workspace:*",

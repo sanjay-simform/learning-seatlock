@@ -317,6 +317,9 @@ importers:
       '@seatlock/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@seatlock/gate-scanner':
+        specifier: workspace:*
+        version: link:../../libs/gate-scanner
 
   apps/realtime-gateway:
     dependencies:
@@ -632,6 +635,9 @@ importers:
       '@seatlock/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@seatlock/gate-scanner':
+        specifier: workspace:*
+        version: link:../../libs/gate-scanner
       '@seatlock/logging':
         specifier: workspace:*
         version: link:../../libs/logging

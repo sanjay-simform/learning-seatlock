@@ -1,0 +1,30 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    {
+      "path": "../../libs/seat-map-codec"
+    },
+    {
+      "path": "../../libs/messaging"
+    },
+    {
+      "path": "../../libs/logging"
+    },
+    {
+      "path": "../../libs/gate-scanner"
+    },
+    {
+      "path": "../../libs/domain"
+    },
+    {
+      "path": "../../libs/contracts"
+    }
+  ]
+}

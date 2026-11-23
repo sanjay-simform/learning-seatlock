@@ -53,6 +53,9 @@
     },
     {
       "path": "./libs/gate-scanner"
+    },
+    {
+      "path": "./tools/scripts"
     }
   ],
   "compilerOptions": {}

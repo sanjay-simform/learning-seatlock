@@ -48,7 +48,7 @@ const SIGNING_KEY = generateKeyPairSync('ed25519').privateKey.export({ type: 'pk
 const T0 = Date.now() - 10 * 60_000;
 
 const perf = (n: string): string => `gr-${RUN}-${n}`; // SAFE_ID: <= 64 chars, no ':'
-const ALL_PERFS = ['p1', 'p2', 'p3', 'p4', 'p5'].map(perf);
+const ALL_PERFS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9'].map(perf);
 
 interface GateReport {
   entered: number;
@@ -64,8 +64,19 @@ function childEnv(overrides: Record<string, string>): NodeJS.ProcessEnv {
   return { ...env, KAFKA_BROKERS: brokers(), ...overrides };
 }
 
+// Last ~8KB of each spawned service's output, only for timeout error messages (never asserted on).
+const outputTail = new Map<ChildProcess, string>();
+const tailOf = (proc: ChildProcess | undefined): string => (proc ? (outputTail.get(proc) ?? '') : '');
+
 function spawnServe(project: string, env: Record<string, string>): ChildProcess {
-  return spawn(NX_BIN, ['run', `${project}:serve`], { cwd: REPO_ROOT, stdio: 'ignore', detached: true, env: childEnv(env) });
+  const proc = spawn(NX_BIN, ['run', `${project}:serve`], { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: childEnv(env) });
+  outputTail.set(proc, '');
+  const keep = (chunk: Buffer): void => {
+    outputTail.set(proc, (tailOf(proc) + chunk.toString()).slice(-8_192));
+  };
+  proc.stdout?.on('data', keep);
+  proc.stderr?.on('data', keep);
+  return proc;
 }
 
 const spawnProjector = (): ChildProcess =>
@@ -100,13 +111,13 @@ function killGroup(proc: ChildProcess | undefined, signal: NodeJS.Signals): Prom
   });
 }
 
-async function waitFor(what: string, check: () => Promise<boolean>, timeoutMs = 60_000): Promise<void> {
+async function waitFor(what: string, check: () => Promise<boolean>, timeoutMs = 60_000, context?: () => string): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (await check()) return;
     await new Promise((r) => setTimeout(r, 200));
   }
-  throw new Error(`timed out waiting for ${what}`);
+  throw new Error(`timed out waiting for ${what}${context ? `\n--- output tail ---\n${context()}` : ''}`);
 }
 
 const answers = async (url: string, headers: Record<string, string> = {}): Promise<boolean> => {
@@ -135,20 +146,35 @@ async function apiOk<T>(method: 'GET' | 'POST', p: string, body?: unknown): Prom
 const report = (pid: string): Promise<GateReport> => apiOk<GateReport>('GET', `/performances/${pid}/gate-report`);
 const manifest = (pid: string): Promise<Manifest> => apiOk<Manifest>('GET', `/performances/${pid}/gate-manifest`);
 
+// Every scan the gateway accepted (202) in this run: each is one record on the run-scoped scans topic.
+let produced = 0;
+
+/** Caught up = lag 0 AND the group's committed offsets cover every record this run produced. The second condition
+ *  keeps a group that has not been assigned yet (no commits) from passing on a stale/zero end-offset read. */
 async function drained(): Promise<void> {
-  await waitFor('gate projection lag 0', async () => (await getConsumerLag({ brokers: brokers(), groupId: gateGroup, topic: scansTopic })).total === 0);
+  await waitFor(`gate projection to commit ${produced} records`, async () => {
+    const lag = await getConsumerLag({ brokers: brokers(), groupId: gateGroup, topic: scansTopic });
+    return lag.total === 0 && lag.partitions.reduce((sum, p) => sum + p.committedOffset, 0) >= produced;
+  });
 }
 
-const wire = (batch: readonly OutboxEntry[]) => batch.map(({ deviceSeq, scannedAtMs, outcome, ticketId }) => ({ deviceSeq, scannedAtMs, outcome, ticketId }));
+type WireScan = Pick<OutboxEntry, 'deviceSeq' | 'scannedAtMs' | 'outcome' | 'ticketId'>;
+const wire = (batch: readonly OutboxEntry[]): WireScan[] => batch.map(({ deviceSeq, scannedAtMs, outcome, ticketId }) => ({ deviceSeq, scannedAtMs, outcome, ticketId }));
+
+async function postSync(gateId: string, pid: string, scans: readonly WireScan[]): Promise<Manifest> {
+  const res = await apiOk<{ accepted: number; manifest: Manifest }>('POST', `/gates/${gateId}/sync`, { performanceId: pid, scans });
+  expect(res.accepted).toBe(scans.length);
+  produced += res.accepted;
+  return res.manifest;
+}
 
 // Same loop as tools/scripts/src/gate-sim.ts (apps may not import tools): batches of <= 500, ack only after a 2xx, apply the manifest.
 async function syncGate(s: Scanner, pid: string): Promise<Scanner> {
   let cur = s;
   while (cur.outbox.length > 0) {
     const batch = pendingBatch(cur, 500);
-    const res = await apiOk<{ accepted: number; manifest: Manifest }>('POST', `/gates/${cur.gateId}/sync`, { performanceId: pid, scans: wire(batch) });
-    expect(res.accepted).toBe(batch.length);
-    cur = applyManifest(acked(cur, batch[batch.length - 1]?.deviceSeq ?? 0), res.manifest);
+    const m = await postSync(cur.gateId, pid, wire(batch));
+    cur = applyManifest(acked(cur, batch[batch.length - 1]?.deviceSeq ?? 0), m);
   }
   await drained();
   return cur;
@@ -200,9 +226,9 @@ describe('gate reconciliation e2e (offline gates, live gateway + projector)', ()
     for (const t of privateTopics) await createTopic(brokers(), t, 1);
     // Sequential: two concurrent `nx serve` builds would race on shared lib outputs.
     projector = spawnProjector();
-    await waitFor('projector health', () => answers(PROJECTOR_HEALTH), 180_000);
+    await waitFor('projector health', () => answers(PROJECTOR_HEALTH), 180_000, () => tailOf(projector));
     gateway = spawnGateway();
-    await waitFor('gateway gate routes', () => answers(`${API}/gates/public-key`, { 'x-gate-key': GATE_KEY }), 180_000);
+    await waitFor('gateway gate routes', () => answers(`${API}/gates/public-key`, { 'x-gate-key': GATE_KEY }), 180_000, () => tailOf(gateway));
     ({ publicKeyPem } = await apiOk<{ publicKeyPem: string }>('GET', '/gates/public-key'));
   }, 400_000);
 
@@ -321,11 +347,11 @@ describe('gate reconciliation e2e (offline gates, live gateway + projector)', ()
     const batch = pendingBatch(gate, 500);
 
     // First delivery lands, but its 202 is "lost": the device does not ack and resends the identical batch.
-    await apiOk('POST', `/gates/E/sync`, { performanceId: pid, scans: wire(batch) });
+    await postSync('E', pid, wire(batch));
     await drained();
     const once = await report(pid);
     const keysOnce = await dumpGateKeys(pid);
-    await apiOk('POST', `/gates/E/sync`, { performanceId: pid, scans: wire(batch) });
+    await postSync('E', pid, wire(batch));
     await drained();
     gate = acked(gate, batch[batch.length - 1]?.deviceSeq ?? 0);
     expect(gate.outbox).toEqual([]);
@@ -363,6 +389,60 @@ describe('gate reconciliation e2e (offline gates, live gateway + projector)', ()
     expect(await redis.hgetall(gateScansKey(pid))).toEqual({ 'F#1': 'REJECTED_INVALID', 'F#2': 'ACCEPTED' });
   }, 120_000);
 
+  // Same scannedAtMs at two gates: `first` is the smaller (gateId, deviceSeq) whatever the arrival order. A's entry has the
+  // HIGHER deviceSeq (2 vs 1), so a tie-break on deviceSeq before gateId, or first-arrival-wins, fails one of the two orders.
+  async function tieRun(pid: string, syncOrder: readonly ['A', 'B'] | readonly ['B', 'A']): Promise<GateReport> {
+    const orderId = `${pid}-o1`;
+    const cred = await seedOrder(pid, orderId, ['X0', 'X1']);
+    const gates: Record<'A' | 'B', Scanner> = {
+      A: scanAll(await gateScanner('A', pid), pid, [[cred.get('X0') as string, T0 + 500], [cred.get('X1') as string, T0 + 1_000]])[0],
+      B: scanAll(await gateScanner('B', pid), pid, [[cred.get('X1') as string, T0 + 1_000]])[0],
+    };
+    for (const g of syncOrder) gates[g] = await syncGate(gates[g], pid);
+    const r = await report(pid);
+    expect(r.duplicates).toEqual([{ ticketId: `${orderId}:X1`, entryCount: 2, first: { gateId: 'A', deviceSeq: 2, scannedAtMs: T0 + 1_000 } }]);
+    expect(r.entered).toBe(2);
+    return r;
+  }
+
+  it('6. tie-break: identical scannedAtMs -> first = smaller (gateId, deviceSeq) in both sync orders', async () => {
+    const ab = await tieRun(perf('p6'), ['A', 'B']);
+    const ba = await tieRun(perf('p7'), ['B', 'A']);
+    expect(normalise(ba, perf('p7'))).toEqual(normalise(ab, perf('p6')));
+  }, 120_000);
+
+  // One identity (G#1) delivered with two different scannedAtMs: the stored entry keeps the MIN in both arrival orders.
+  // H#1 at T0+4500 sits between the two copies, so last-write-wins would flip `first` to H in one of the orders.
+  // The doctored copy is a hand-built batch POSTed to the real gateway (devices never do this; a buggy/replayed device could).
+  async function minMergeRun(pid: string, laterFirst: boolean): Promise<GateReport> {
+    const orderId = `${pid}-o1`;
+    const ticketId = `${orderId}:Y1`;
+    const y1 = (await seedOrder(pid, orderId, ['Y1'])).get('Y1') as string;
+    const later = scanAll(await gateScanner('G', pid), pid, [[y1, T0 + 5_000]])[0];
+    const g1 = later.outbox[0] as OutboxEntry;
+    const earlierCopy: WireScan = { deviceSeq: g1.deviceSeq, scannedAtMs: T0 + 4_000, outcome: g1.outcome, ticketId: g1.ticketId };
+    if (laterFirst) {
+      await syncGate(later, pid);
+      await postSync('G', pid, [earlierCopy]);
+    } else {
+      await postSync('G', pid, [earlierCopy]);
+      await syncGate(later, pid);
+    }
+    await syncGate(scanAll(await gateScanner('H', pid), pid, [[y1, T0 + 4_500]])[0], pid); // drains
+
+    expect(await redis.hgetall(gateTicketKey(pid, ticketId))).toEqual({ 'G#1': String(T0 + 4_000), 'H#1': String(T0 + 4_500) });
+    expect(await redis.hgetall(gateScansKey(pid))).toEqual({ 'G#1': 'ACCEPTED', 'H#1': 'ACCEPTED' });
+    const r = await report(pid);
+    expect(r.duplicates).toEqual([{ ticketId, entryCount: 2, first: { gateId: 'G', deviceSeq: 1, scannedAtMs: T0 + 4_000 } }]);
+    return r;
+  }
+
+  it('7. min-merge: a conflicting re-delivery of one (gateId, deviceSeq) keeps the min scannedAtMs in both orders', async () => {
+    const laterFirst = await minMergeRun(perf('p8'), true);
+    const earlierFirst = await minMergeRun(perf('p9'), false);
+    expect(normalise(earlierFirst, perf('p9'))).toEqual(normalise(laterFirst, perf('p8')));
+  }, 120_000);
+
   it('3. rebuild from zero: projection dropped + group reset -> identical reports and keys', async () => {
     const before = await Promise.all(ALL_PERFS.map(async (pid) => ({ report: await report(pid), keys: await dumpGateKeys(pid) })));
     expect(before.every((b) => b.report.entered > 0)).toBe(true);
@@ -374,8 +454,12 @@ describe('gate reconciliation e2e (offline gates, live gateway + projector)', ()
     await deleteConsumerGroup(brokers(), gateGroup); // retries through "group is not empty"
 
     projector = spawnProjector();
-    await waitFor('projector health', () => answers(PROJECTOR_HEALTH), 180_000);
+    await waitFor('projector health', () => answers(PROJECTOR_HEALTH), 180_000, () => tailOf(projector));
     await drained();
+    await waitFor('rebuilt reports to match', async () => {
+      const reports = await Promise.all(ALL_PERFS.map(report));
+      return JSON.stringify(reports) === JSON.stringify(before.map((b) => b.report));
+    });
     const after = await Promise.all(ALL_PERFS.map(async (pid) => ({ report: await report(pid), keys: await dumpGateKeys(pid) })));
     expect(after).toEqual(before);
   }, 300_000);

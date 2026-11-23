@@ -38,4 +38,13 @@ describe('gate codec', () => {
     expect(() => decodeTicketScanned(envOf(init))).toThrow(GateCodecError);
     expect(() => decodeTicketScanned(envOf({ ...init, outcome: 99 as ScanOutcome }))).toThrow(GateCodecError);
   });
+
+  it('throws GateCodecError on out-of-range deviceSeq / scannedAtMs', () => {
+    const ok = { ...base, outcome: ScanOutcome.ACCEPTED };
+    const big = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
+    for (const bad of [{ deviceSeq: 0n }, { deviceSeq: -1n }, { deviceSeq: big }, { scannedAtMs: -1n }, { scannedAtMs: big }]) {
+      expect(() => decodeTicketScanned(envOf({ ...ok, deviceSeq: 1n, scannedAtMs: 1n, ...bad }))).toThrow(GateCodecError);
+    }
+    expect(decodeTicketScanned(envOf({ ...ok, deviceSeq: 1n, scannedAtMs: 0n }))).toBeDefined();
+  });
 });

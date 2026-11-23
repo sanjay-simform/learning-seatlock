@@ -6,6 +6,8 @@ import type { ScanOutcomeName, TicketScannedFact } from '@seatlock/domain';
 import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
 import { GateCodecError } from './errors.js';
 
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
 const toWire: Record<ScanOutcomeName, ScanOutcome> = {
   ACCEPTED: ScanOutcome.ACCEPTED,
   REJECTED_INVALID: ScanOutcome.REJECTED_INVALID,
@@ -31,7 +33,8 @@ export function encodeTicketScanned(fact: TicketScannedFact, meta: EnvelopeMeta)
   );
 }
 
-/** undefined ONLY for an unknown envelope type (forward compat). THROWS GateCodecError on a known
+/** gateMachine (domain) is {initial, apply} with no decide by design: scans are device facts.
+ *  undefined ONLY for an unknown envelope type (forward compat). THROWS GateCodecError on a known
  *  type with an empty id or an unknown/UNSPECIFIED outcome (a dropped scan hides a duplicate entry). */
 export function decodeTicketScanned(envelope: Envelope): TicketScannedFact | undefined {
   if (envelope.type !== TicketScannedSchema.typeName) return undefined;
@@ -39,6 +42,8 @@ export function decodeTicketScanned(envelope: Envelope): TicketScannedFact | und
   if (m.performanceId === '' || m.ticketId === '' || m.gateId === '') {
     throw new GateCodecError('TicketScanned: empty performanceId/ticketId/gateId');
   }
+  if (m.deviceSeq < 1n || m.deviceSeq > MAX_SAFE) throw new GateCodecError(`TicketScanned: invalid deviceSeq ${m.deviceSeq}`);
+  if (m.scannedAtMs < 0n || m.scannedAtMs > MAX_SAFE) throw new GateCodecError(`TicketScanned: invalid scannedAtMs ${m.scannedAtMs}`);
   const outcome = fromWire.get(m.outcome);
   if (outcome === undefined) throw new GateCodecError(`TicketScanned: unknown outcome ${m.outcome}`);
   return {

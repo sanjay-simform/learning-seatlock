@@ -2,6 +2,11 @@ import type { GateEntry, GateState, TicketScannedFact, TicketView } from './type
 
 export const initialGateState: GateState = { performances: {} };
 
+/** Own-property read: ids are untrusted ('constructor', 'toString' must not resolve to inherited members). */
+function own<V>(map: Readonly<Record<string, V>>, key: string): V | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 function entryKey(gateId: string, deviceSeq: number): string {
   return `${gateId}#${deviceSeq}`;
 }
@@ -9,13 +14,16 @@ function entryKey(gateId: string, deviceSeq: number): string {
 /**
  * Reconciliation fold: pure, total, never mutates `state`. Commutative and idempotent: entries are a
  * set keyed by (gateId, deviceSeq); a conflicting re-delivery keeps the smaller scannedAtMs. Only
- * ACCEPTED scans count; rejections are ignored.
+ * ACCEPTED scans count; rejections are ignored. Ids are untrusted: reads are own-property only and
+ * computed-key writes define own properties, so no id can touch a prototype.
+ * `gateMachine` is `{initial, apply}` with no `decide` by design (scans are facts from devices, not commands).
  */
 export function apply(state: GateState, fact: TicketScannedFact): GateState {
   if (fact.outcome !== 'ACCEPTED') return state;
   const key = entryKey(fact.gateId, fact.deviceSeq);
-  const perf = state.performances[fact.performanceId] ?? {};
-  const prior = perf[fact.ticketId]?.entries[key];
+  const perf = own(state.performances, fact.performanceId) ?? {};
+  const ticket = own(perf, fact.ticketId);
+  const prior = ticket && own(ticket.entries, key);
   if (prior !== undefined && prior.scannedAtMs <= fact.scannedAtMs) return state;
   const entry: GateEntry = { gateId: fact.gateId, deviceSeq: fact.deviceSeq, scannedAtMs: fact.scannedAtMs };
   return {
@@ -23,7 +31,7 @@ export function apply(state: GateState, fact: TicketScannedFact): GateState {
       ...state.performances,
       [fact.performanceId]: {
         ...perf,
-        [fact.ticketId]: { entries: { ...perf[fact.ticketId]?.entries, [key]: entry } },
+        [fact.ticketId]: { entries: { ...ticket?.entries, [key]: entry } },
       },
     },
   };
@@ -36,7 +44,9 @@ function before(a: GateEntry, b: GateEntry): boolean {
 }
 
 export function ticketView(state: GateState, performanceId: string, ticketId: string): TicketView | undefined {
-  const all = Object.values(state.performances[performanceId]?.[ticketId]?.entries ?? {});
+  const perf = own(state.performances, performanceId);
+  const ticket = perf && own(perf, ticketId);
+  const all = Object.values(ticket?.entries ?? {});
   let first: GateEntry | undefined;
   for (const e of all) if (first === undefined || before(e, first)) first = e;
   if (first === undefined) return undefined;

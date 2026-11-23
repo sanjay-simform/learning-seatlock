@@ -72,19 +72,38 @@ describe('gate fold', () => {
       scan('g3', 7, 90),
       scan('g3', 8, 300),
       scan('g2', 1, 100, 'REJECTED_DUPLICATE_LOCAL'),
+      scan('g1', 1, 60), // conflicting timestamp, same key as g1#1@100
       scan('g1', 1, 100, 'ACCEPTED', 't-2'),
     ];
     const permutations = <V,>(xs: V[]): V[][] =>
       xs.length <= 1 ? [xs] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
     const expected = fold(facts);
     const perms = permutations(facts);
-    expect(perms).toHaveLength(5040);
+    expect(perms).toHaveLength(40320);
     for (const p of perms) {
       expect(fold(p)).toEqual(expected);
       expect(fold([...p, ...p])).toEqual(expected);
     }
     expect(fold(facts.flatMap((f) => [f, f]))).toEqual(expected);
-    expect(ticketView(expected, P, T)).toMatchObject({ status: 'DUPLICATE_ENTRY', entryCount: 5, first: { gateId: 'g3', deviceSeq: 7 } });
+    expect(ticketView(expected, P, T)).toMatchObject({ status: 'DUPLICATE_ENTRY', entryCount: 5, first: { gateId: 'g1', deviceSeq: 1, scannedAtMs: 60 } });
+  });
+
+  it('hostile ids (constructor, __proto__, toString) are inert', () => {
+    const f = (gateId: string, deviceSeq: number, scannedAtMs: number): TicketScannedFact => ({
+      performanceId: 'constructor', ticketId: '__proto__', gateId, deviceSeq, scannedAtMs, outcome: 'ACCEPTED',
+    });
+    expect(ticketView(initialGateState, 'constructor', '__proto__')).toBeUndefined();
+    expect(ticketView(initialGateState, 'toString', 'constructor')).toBeUndefined();
+    const one = fold([f('toString', 1, 100)]);
+    expect(ticketView(one, 'constructor', '__proto__')).toMatchObject({ status: 'ENTERED', entryCount: 1 });
+    const two = fold([f('__proto__', 1, 50), f('toString', 1, 100)]);
+    expect(ticketView(two, 'constructor', '__proto__')).toMatchObject({
+      status: 'DUPLICATE_ENTRY', entryCount: 2, first: { gateId: '__proto__' },
+    });
+    expect(fold([f('toString', 1, 100), f('__proto__', 1, 50)])).toEqual(two);
+    expect((({}) as unknown as { polluted?: unknown }).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(two.performances)).toBe(Object.prototype);
+    expect(Object.keys({})).toEqual([]);
   });
 
   it('conflicting redelivery of one (gate, seq) keeps the min scannedAtMs in either order', () => {

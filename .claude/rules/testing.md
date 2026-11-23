@@ -29,7 +29,7 @@ Postgres. Covers what only breaks in the real thing:
 - checkout saga (`apps/workflow/test/saga.e2e.spec.ts`): spawns real seat-writer + projector + workflow, 11 scenarios
   (payment ok/decline/flaky/timeout/lost/slow/dup, workflow SIGKILL mid-order, 20-order mass refund, stuck refund + DLQ
   requeue). Run: `pnpm nx test workflow` (needs `infra` + `queues` up, ports 3002-3004 free). ~140s for the file, ~38s of it the
-  retry-exhaustion scenario; setup catch-up grows as events.v1 accumulates test performances.
+  retry-exhaustion scenario; events/snapshots topics are run-scoped (`SEAT_WRITER_EVENTS_TOPIC`, `SEAT_WRITER_SNAPSHOTS_TOPIC`, `WORKFLOW_EVENTS_TOPIC`, `PROJECTOR_EVENTS_TOPIC`), so setup never replays dev history; commands.v1 is still shared.
 - waiting room (`apps/workflow/test/waiting-room.e2e.spec.ts`): spawns real workflow + projector on run-scoped topics/groups
   (empty sink topic stands in for events.v1, so no shared history replay), 4 scenarios (FIFO + backpressure over 50 joins, admission expiry,
   workflow SIGKILL mid-queue incl. duplicate join, frozen read model + projection rebuild from zero). Run:

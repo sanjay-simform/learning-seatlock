@@ -8,7 +8,7 @@ Everything is self-hosted and open source; it runs on ~6GB RAM.
 
 ## Status
 
-Phases 1–8 of 9 built (Phase 8's full `./x check` is red on a saga-e2e catch-up timeout; see CLAUDE.md) (thin slice, write hardening, projections, work queues, checkout saga,
+Phases 1–8 of 9 built (thin slice, write hardening, projections, work queues, checkout saga,
 waiting room, telemetry, gate scanning). Next: Phase 9 (scale + chaos). Details: `.claude/rules/roadmap.md`.
 
 ## Services

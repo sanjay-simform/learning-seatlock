@@ -23,6 +23,9 @@ const IDEMPOTENCY_ROW_PREFIX = 'idempotency:';
 /** Splits a partition's mixed-performance SeatMapState by performanceId, using
  *  the same "::" composite key seatKey() builds. Never index SeatMapState by
  *  bare seatId -- see .claude/rules/event-sourcing.md#seat-catalog-is-event-sourced-too. */
+// Test-only override (saga e2e): snapshots hold offsets of the events topic, so they must follow it.
+const snapshotsTopic = process.env['SEAT_WRITER_SNAPSHOTS_TOPIC'] ?? SNAPSHOTS_TOPIC;
+
 export function groupByPerformance(state: SeatMapState): Map<string, Record<string, SeatState>> {
   const grouped = new Map<string, Record<string, SeatState>>();
   for (const [key, seat] of Object.entries(state)) {
@@ -54,11 +57,11 @@ export async function writeSnapshot(options: WriteSnapshotOptions): Promise<void
 
   for (const [performanceId, seats] of groupByPerformance(state)) {
     const packed = encodePartitionSnapshot({ performanceId, seats, offset }, meta);
-    await producer.send(SNAPSHOTS_TOPIC, `${performanceId}:${partition}`, packed, partition);
+    await producer.send(snapshotsTopic, `${performanceId}:${partition}`, packed, partition);
   }
 
   const packedKeys = encodeIdempotencyKeys({ partition, keys: idempotencyKeys, offset }, meta);
-  await producer.send(SNAPSHOTS_TOPIC, `${IDEMPOTENCY_ROW_PREFIX}${partition}`, packedKeys, partition);
+  await producer.send(snapshotsTopic, `${IDEMPOTENCY_ROW_PREFIX}${partition}`, packedKeys, partition);
 }
 
 export interface RestoredSnapshot {
@@ -80,7 +83,7 @@ export async function readSnapshot(brokers: string, partition: number): Promise<
 
   await replayPartitionToEnd({
     brokers,
-    topic: SNAPSHOTS_TOPIC,
+    topic: snapshotsTopic,
     partition,
     fromOffset: 0,
     onMessage: (message: Message) => {

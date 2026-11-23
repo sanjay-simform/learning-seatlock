@@ -2,8 +2,8 @@
 // Postgres) with the real seat-writer, projector and workflow binaries. Every assertion reads STATE:
 // the Redis order/seat-map hashes (projector), the mock PSP's ledger (GET /psp/:id on workflow),
 // the run-scoped saga.v1 log, RabbitMQ DLQ depth -- never logs.
-// Isolation: run-scoped saga topics, RabbitMQ prefix, workflow groups and performanceIds; the shared
-// commands/events topics are used as-is (the real seat-writer and seat projections own them).
+// Isolation: run-scoped events/snapshots/saga topics, RabbitMQ prefix, workflow groups and performanceIds; the shared
+// commands topic is used as-is (the real seat-writer group owns it).
 // Each scenario has its own performance + orders, so one failing `it` cannot poison the next.
 
 import type { ChildProcess } from 'node:child_process';
@@ -12,7 +12,6 @@ import type { Command, SagaEvent } from '@seatlock/domain';
 import {
   COMMANDS_TOPIC,
   DEV_PARTITION_COUNT,
-  EVENTS_TOPIC,
   KafkaProducer,
   WorkQueue,
   consumerGroup,
@@ -41,6 +40,9 @@ const HOLDS_PURPOSE = `holds-${RUN_ID}`;
 const SAGA_PURPOSE = `saga-${RUN_ID}`;
 const SAGA_GROUP = consumerGroup('workflow', SAGA_PURPOSE);
 const SAGA_TOPIC = `seatlock.test.saga.${RUN_ID}`;
+// Private events/snapshots: the test writer starts empty, so setup never replays dev history (events.v1 grew to ~40k).
+const EVENTS_TOPIC = `seatlock.test.events.${RUN_ID}`;
+const SNAPSHOTS_TOPIC = `seatlock.test.snapshots.${RUN_ID}`;
 const SAGA_COMMANDS_TOPIC = `seatlock.test.saga-commands.${RUN_ID}`;
 // projector's orders group has no override: it keeps its shared name, but reads this run's private topic.
 const { queues } = topology(PREFIX);
@@ -53,6 +55,7 @@ const WORKFLOW_ENV = {
   WORK_QUEUE_PREFIX: PREFIX,
   WORKFLOW_GROUP_PURPOSE: HOLDS_PURPOSE,
   WORKFLOW_SAGA_GROUP_PURPOSE: SAGA_PURPOSE,
+  WORKFLOW_EVENTS_TOPIC: EVENTS_TOPIC,
   WORKFLOW_SAGA_TOPIC: SAGA_TOPIC,
   WORKFLOW_SAGA_COMMANDS_TOPIC: SAGA_COMMANDS_TOPIC,
   PAYMENT_TIMEOUT_MS: '1500',
@@ -179,14 +182,20 @@ describe('checkout saga end to end', () => {
       expect(await health(port), `port ${port} already serving -- stop that service`).toBeUndefined();
     }
     portsWereFree = true;
-    // Same partition count as events.v1: the saga consumer co-partitions them (and asserts it).
+    // Same partition count as the run events topic: the saga consumer co-partitions them (and asserts it).
+    await createTopic(brokers(), EVENTS_TOPIC, DEV_PARTITION_COUNT);
+    await createTopic(brokers(), SNAPSHOTS_TOPIC, DEV_PARTITION_COUNT);
     await createTopic(brokers(), SAGA_TOPIC, DEV_PARTITION_COUNT);
     await createTopic(brokers(), SAGA_COMMANDS_TOPIC, DEV_PARTITION_COUNT);
     await producer.connect();
 
     const t = Date.now();
-    writer = spawnService('@seatlock/seat-writer', { PORT: String(WRITER_PORT) });
-    projector = spawnService('@seatlock/projector', { PORT: String(PROJECTOR_PORT), PROJECTOR_SAGA_TOPIC: SAGA_TOPIC });
+    writer = spawnService('@seatlock/seat-writer', {
+      PORT: String(WRITER_PORT),
+      SEAT_WRITER_EVENTS_TOPIC: EVENTS_TOPIC,
+      SEAT_WRITER_SNAPSHOTS_TOPIC: SNAPSHOTS_TOPIC,
+    });
+    projector = spawnService('@seatlock/projector', { PORT: String(PROJECTOR_PORT), PROJECTOR_EVENTS_TOPIC: EVENTS_TOPIC, PROJECTOR_SAGA_TOPIC: SAGA_TOPIC });
     await waitFor(
       async () => {
         const ready = (await health(WRITER_PORT))?.['readyPartitions'];
@@ -198,12 +207,12 @@ describe('checkout saga end to end', () => {
     await waitFor(() => health(PROJECTOR_PORT), 150_000, 'projector health');
     console.info(`[saga e2e] seat-writer + projector ready in ${Date.now() - t}ms`);
     await startWorkflow();
-    // Fresh saga/holds groups read events.v1 from earliest: let them catch up so timing-sensitive
+    // Fresh saga/holds groups read the run events topic from earliest: let them catch up so timing-sensitive
     // scenarios (payment timeouts) are not queued behind history.
     const c = Date.now();
     await lagZero(SAGA_GROUP, EVENTS_TOPIC, 180_000);
     await lagZero(consumerGroup('workflow', HOLDS_PURPOSE), EVENTS_TOPIC, 180_000);
-    console.info(`[saga e2e] workflow caught up on events.v1 in ${Date.now() - c}ms`);
+    console.info(`[saga e2e] workflow caught up on the run events topic in ${Date.now() - c}ms`);
   }, 600_000);
 
   afterAll(async () => {
@@ -230,6 +239,8 @@ describe('checkout saga end to end', () => {
       await step(() => deleteConsumerGroup(brokers(), consumerGroup('workflow', HOLDS_PURPOSE)));
       await step(() => deleteConsumerGroup(brokers(), SAGA_GROUP));
     }
+    await step(() => deleteTopic(brokers(), EVENTS_TOPIC));
+    await step(() => deleteTopic(brokers(), SNAPSHOTS_TOPIC));
     await step(() => deleteTopic(brokers(), SAGA_TOPIC));
     await step(() => deleteTopic(brokers(), SAGA_COMMANDS_TOPIC));
     // Only meaningful if the ports were ours: a busy port at start already failed beforeAll.

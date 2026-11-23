@@ -57,6 +57,10 @@ Waiting room (Phase 6): `WAITING_ROOM_ENABLED` (api-gateway; `true`|`false`, def
 otherwise, never committed, never logged). Workflow host: `ADMISSION_TICK_MS` (1000, 50..60000), `ADMISSION_BATCH` (10, 1..1000: max admits per tick),
 `ADMISSION_CAPACITY` (100, 1..100000: max concurrently ADMITTED per performance), `ADMISSION_TTL_MS` (120000, 1000..3600000: admission lifetime).
 
+Gate scanning (Phase 8, api-gateway): `GATES_ENABLED` (`true`|`false`, default `false`, anything else aborts startup; disabled = the 4 gate/ticket routes 404, controllers not registered).
+When `true`: `GATE_SYNC_KEY` (>= 32 chars; scanners send it as `X-Gate-Key`) and `TICKET_SIGNING_KEY` (Ed25519 PKCS8 private key PEM, or base64 of the PEM; public key is derived
+for `GET /gates/public-key`) are required; never committed, never logged. `seatlock.scans.v1` is created by `ensureTopics` (the gateway does not call it; seat-writer/workflow/realtime-gateway startup does).
+
 Telemetry (Phase 7, `apps/telemetry`): `TELEMETRY_HTTP_PORT` (3005), `TELEMETRY_GRPC_PORT` (50051), `TELEMETRY_TOPIC` (`seatlock.telemetry.v1`), `TELEMETRY_PG_SCHEMA`
 (`public`; tests/benchmarks use run-scoped schemas), plus `KAFKA_BROKERS`/`POSTGRES_URL`. api-gateway: `TELEMETRY_GRPC_URL` (default `127.0.0.1:50051`; `localhost` dial timed out on the dev machine).
 Telemetry runs natively, not in Compose: `pnpm nx run @seatlock/telemetry:serve` (= `go run ./cmd/telemetry`). Toolchain Go 1.24.5, `GOTOOLCHAIN=local`.

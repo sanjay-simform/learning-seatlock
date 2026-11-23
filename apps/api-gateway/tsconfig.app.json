@@ -27,6 +27,12 @@
       "path": "../../libs/waiting-room-codec/tsconfig.lib.json"
     },
     {
+      "path": "../../libs/gate-codec/tsconfig.lib.json"
+    },
+    {
+      "path": "../../libs/ticket-credential/tsconfig.lib.json"
+    },
+    {
       "path": "../../libs/contracts/tsconfig.lib.json"
     },
     {

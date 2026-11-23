@@ -222,6 +222,9 @@ importers:
       '@seatlock/domain':
         specifier: workspace:*
         version: link:../../libs/domain
+      '@seatlock/gate-codec':
+        specifier: workspace:*
+        version: link:../../libs/gate-codec
       '@seatlock/logging':
         specifier: workspace:*
         version: link:../../libs/logging
@@ -231,6 +234,9 @@ importers:
       '@seatlock/seat-map-codec':
         specifier: workspace:*
         version: link:../../libs/seat-map-codec
+      '@seatlock/ticket-credential':
+        specifier: workspace:*
+        version: link:../../libs/ticket-credential
       '@seatlock/waiting-room-codec':
         specifier: workspace:*
         version: link:../../libs/waiting-room-codec

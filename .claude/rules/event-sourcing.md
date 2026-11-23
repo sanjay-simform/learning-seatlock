@@ -149,7 +149,7 @@ Tickets are derived, never stored: `ticketId = "${orderId}:${seatId}"` from `Ord
 ## Idempotency
 
 - Commands carry a client-supplied `idempotencyKey`. The writer keeps a bounded LRU of recent keys
-  per partition and returns the prior outcome instead of re-acting.
+  per partition and returns the prior outcome instead of re-acting. Restore rebuilds it: snapshot keys, then the `holdId` of every replayed `SeatsHeld`/`SeatsHeldRejected` (wire key == holdId), so a SIGKILL (no revoke snapshot) does not forget handled holds.
 - Projections dedupe by `(aggregateId, version)` or natural key upsert. Assume every event can
   arrive twice.
 - Never use "did this row already exist?" as idempotency — that races. Use the event's own identity.

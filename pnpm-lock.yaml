@@ -538,6 +538,12 @@ importers:
         specifier: workspace:*
         version: link:../messaging
 
+  libs/gate-scanner:
+    dependencies:
+      '@seatlock/ticket-credential':
+        specifier: workspace:*
+        version: link:../ticket-credential
+
   libs/logging:
     dependencies:
       pino:

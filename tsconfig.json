@@ -50,6 +50,9 @@
     },
     {
       "path": "./libs/ticket-credential"
+    },
+    {
+      "path": "./libs/gate-scanner"
     }
   ],
   "compilerOptions": {}

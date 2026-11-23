@@ -168,7 +168,7 @@ route and log without deserializing the payload.
 - Ingest envelopes set `causationId` = `eventId` (no cause upstream of the browser event).
 - **Go deps/toolchain**: Go 1.24.5; pgx >= 5.13 / kadm >= 1.20 need Go 1.25+ and `GOTOOLCHAIN=auto` silently rewrites `go.mod`. Deps are pinned; use `GOTOOLCHAIN=local` for `go get` (see `apps/telemetry/CLAUDE.md`).
 
-- **Gate scans (Phase 8)**: `scans.v1` produce passes an explicit partition (`partitionForKey(performanceId)`); no producer idempotence/fencing, safe because the fold is commutative and idempotent on `(gateId, deviceSeq)`. Envelope `causationId` is optional via `PackMeta` (a scan has no upstream cause; `EnvelopeMeta` stays required for everything else) and defaults to the `correlationId`. api-gateway calls `ensureTopics` at startup (unconditional, so a broker outage now fails boot); `scans.v1` is create-only like the rest. Test-only overrides: `API_GATEWAY_SCANS_TOPIC`, `PROJECTOR_SCANS_TOPIC`, `PROJECTOR_GATE_GROUP_PURPOSE`.
+- **Gate scans (Phase 8)**: `scans.v1` produce passes an explicit partition (`partitionForKey(performanceId)`); no producer idempotence/fencing, safe because the fold is commutative and idempotent on `(gateId, deviceSeq)`. Envelope `causationId` is optional via `PackMeta` (a scan has no upstream cause; `EnvelopeMeta` stays required for everything else) and defaults to its own `eventId`. api-gateway calls `ensureTopics` at startup (unconditional, so a broker outage now fails boot); `scans.v1` is create-only like the rest. Test-only overrides: `API_GATEWAY_SCANS_TOPIC`, `PROJECTOR_SCANS_TOPIC`, `PROJECTOR_GATE_GROUP_PURPOSE`.
 
 ## Consumer rules
 

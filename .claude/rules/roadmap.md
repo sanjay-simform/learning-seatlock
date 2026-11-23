@@ -249,7 +249,7 @@ Not established: whether Phase 8 contributed (no master baseline run); catch-up 
 
 Findings (review or running; none by typecheck):
 1. No ticket concept existed (a confirmed order ended at SOLD seats): tickets are derived from `OrderConfirmed` (+ new `seatIds`), never stored; old facts have none, so no tickets for pre-Phase-8 orders.
-2. `causationId` defaulting: scans have no upstream cause and `packEnvelope` mints `eventId`; fixed with an optional-`causationId` `PackMeta` (default = `correlationId`) rather than widening `EnvelopeMeta` (that broke the workflow typecheck).
+2. `causationId` defaulting: scans have no upstream cause and `packEnvelope` mints `eventId`; fixed with an optional-`causationId` `PackMeta` (default = the envelope's own `eventId`) rather than widening `EnvelopeMeta` (that broke the workflow typecheck).
 3. Empty-`performanceId` ticket request returned a broken result; now 409. Manifest is built before the produce so a failure does not leave a half-applied sync.
 4. Hostile ids (`constructor`, `__proto__`) in the fold: own-property guards (`hasOwn`) + hostile-id specs; codec int range guards; NaN/non-finite guards in the scanner (`acked`, `applyManifest`).
 5. `ticketId = orderId:seatId` contains `:`, which `SAFE_ID` rejects: the gateway validates ticketId as two `SAFE_ID` parts joined by one `:`.

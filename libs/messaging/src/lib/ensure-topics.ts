@@ -12,7 +12,7 @@
 
 import type { NewTopic } from '@confluentinc/kafka-javascript';
 import { AdminClient, CODES } from './confluent-kafka.js';
-import { COMMANDS_TOPIC, EVENTS_TOPIC, SNAPSHOTS_TOPIC, SAGA_TOPIC, SAGA_COMMANDS_TOPIC, WAITING_ROOM_TOPIC, WAITING_ROOM_COMMANDS_TOPIC, DEV_PARTITION_COUNT } from './topics.js';
+import { COMMANDS_TOPIC, EVENTS_TOPIC, SNAPSHOTS_TOPIC, SAGA_TOPIC, SAGA_COMMANDS_TOPIC, WAITING_ROOM_TOPIC, WAITING_ROOM_COMMANDS_TOPIC, SCANS_TOPIC, DEV_PARTITION_COUNT } from './topics.js';
 
 const SEVEN_DAYS_MS = String(7 * 24 * 60 * 60 * 1000);
 
@@ -32,6 +32,7 @@ export function topicSpecs(partitions: number): NewTopic[] {
     { topic: SAGA_COMMANDS_TOPIC, num_partitions: partitions, replication_factor: 1, config: { 'retention.ms': SEVEN_DAYS_MS } },
     { topic: WAITING_ROOM_COMMANDS_TOPIC, num_partitions: partitions, replication_factor: 1, config: { 'retention.ms': SEVEN_DAYS_MS } },
     { topic: WAITING_ROOM_TOPIC, num_partitions: partitions, replication_factor: 1, config: { 'retention.ms': '-1' } },
+    { topic: SCANS_TOPIC, num_partitions: partitions, replication_factor: 1, config: { 'retention.ms': '-1' } },
   ];
 }
 

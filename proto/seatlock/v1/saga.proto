@@ -97,6 +97,7 @@ message ConfirmRequested {
 message OrderConfirmed {
   string order_id = 1;
   string performance_id = 2;
+  repeated string seat_ids = 3;
 }
 
 // reason: "PAYMENT_UNKNOWN" | "HOLD_LOST" | "PERFORMANCE_CANCELLED" | "LATE_PAYMENT".

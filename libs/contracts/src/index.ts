@@ -6,3 +6,4 @@ export * from './gen/seatlock/v1/work_pb.js';
 export * from './gen/seatlock/v1/saga_pb.js';
 export * from './gen/seatlock/v1/waiting_room_pb.js';
 export * from './gen/seatlock/v1/telemetry_pb.js';
+export * from './gen/seatlock/v1/gate_pb.js';

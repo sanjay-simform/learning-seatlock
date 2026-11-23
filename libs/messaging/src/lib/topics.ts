@@ -12,6 +12,8 @@ export const SAGA_COMMANDS_TOPIC = 'seatlock.saga-commands.v1'; // saga inputs (
 export const WAITING_ROOM_TOPIC = 'seatlock.waiting-room.v1'; // waiting-room facts (Phase 6)
 export const WAITING_ROOM_COMMANDS_TOPIC = 'seatlock.waiting-room-commands.v1'; // waiting-room inputs (Phase 6)
 
+export const SCANS_TOPIC = 'seatlock.scans.v1'; // gate scan facts (Phase 8)
+
 export const DEV_PARTITION_COUNT = 6;
 
 export function consumerGroup(service: string, purpose: string): string {

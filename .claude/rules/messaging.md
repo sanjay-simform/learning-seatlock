@@ -26,6 +26,7 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.saga-commands.v1` | `performanceId` | 6 (dev) | 7d — saga inputs (`StartCheckout`, PSP/timeout results, `RefundGaveUp`); `CancelPerformance` goes to `commands.v1` (seat-writer) |
 | `seatlock.waiting-room-commands.v1` | `performanceId` | 6 (dev) | 7d — waiting-room inputs (`JoinQueue`, `LeaveQueue` from api-gateway; `AdmitTick` from the workflow host's own timer) |
 | `seatlock.waiting-room.v1` | `performanceId` | 6 (dev) | infinite — waiting-room facts (`QueueJoined`, `TicketAdmitted`, `TicketLeft`, `AdmissionExpired`; workflow-written, restore source) |
+| `seatlock.scans.v1` | `performanceId` | 6 (dev) | infinite — gate scan facts (`TicketScanned`, Phase 8) |
 
 Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
 commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the

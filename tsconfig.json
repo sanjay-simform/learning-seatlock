@@ -44,6 +44,9 @@
     },
     {
       "path": "./libs/waiting-room-codec"
+    },
+    {
+      "path": "./libs/ticket-credential"
     }
   ],
   "compilerOptions": {}

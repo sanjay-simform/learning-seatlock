@@ -577,6 +577,8 @@ importers:
         specifier: workspace:*
         version: link:../messaging
 
+  libs/ticket-credential: {}
+
   libs/waiting-room-codec:
     dependencies:
       '@bufbuild/protobuf':

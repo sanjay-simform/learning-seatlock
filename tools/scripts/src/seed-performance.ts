@@ -2,6 +2,7 @@
 // Publishes a SeedPerformance command. This is the ONLY way a performance's seat
 // catalog comes to exist -- see .claude/rules/event-sourcing.md#seat-catalog-is-
 // event-sourced-too. Usage: tsx seed-performance.ts <performanceId> [rows] [cols]
+// With no rows/cols, SEAT_PROFILE (theatre 2k | arena 20k | stadium 50k seats) picks the grid.
 
 import { newId } from '@seatlock/logging';
 import { COMMANDS_TOPIC, DEV_PARTITION_COUNT, KafkaProducer, partitionForKey } from '@seatlock/messaging';
@@ -14,13 +15,21 @@ if (!performanceId) {
   process.exit(2);
 }
 
-const rows = Number(rowsArg ?? 5);
-const cols = Number(colsArg ?? 6);
+const PROFILES: Record<string, [number, number]> = { theatre: [40, 50], arena: [100, 200], stadium: [250, 200] };
+const profile = process.env['SEAT_PROFILE'];
+if (profile && !PROFILES[profile]) {
+  console.error(`SEAT_PROFILE must be one of ${Object.keys(PROFILES).join('|')}, got "${profile}"`);
+  process.exit(2);
+}
+const [profileRows, profileCols] = (profile && PROFILES[profile]) || [5, 6];
+const rows = Number(rowsArg ?? profileRows);
+const cols = Number(colsArg ?? profileCols);
 const brokers = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
 
+const labelFor = (r: number): string => (r >= 26 ? labelFor(Math.floor(r / 26) - 1) : '') + String.fromCharCode(65 + (r % 26));
 const seats: SeatDef[] = [];
 for (let r = 0; r < rows; r++) {
-  const rowLabel = String.fromCharCode(65 + r); // A, B, C, ...
+  const rowLabel = labelFor(r); // A..Z, AA.. (profiles exceed 26 rows)
   for (let c = 1; c <= cols; c++) {
     // Front quarter premium, back quarter balcony (only when there are enough rows to tell them apart).
     const band = Math.ceil(rows / 4);

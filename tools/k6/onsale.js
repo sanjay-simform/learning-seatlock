@@ -1,6 +1,6 @@
-// tools/k6/onsale.js
-// On-sale burst through the waiting room (Phase 6). NOT YET RUN: the k6 binary is unavailable in
-// this environment (same status as oversell.js); record results in roadmap.md once it is.
+// tools/k6/onsale.js (run in Phase 9, results in roadmap.md)
+// On-sale burst through the waiting room (Phase 6). Run: PERFORMANCE_ID=<id> ONSALE_VUS=200 k6 run tools/k6/onsale.js (k6 was unavailable until
+// Phase 9).
 //
 // Each VU: POST /performances/:id/queue -> poll GET .../queue/:ticketId until admissionToken ->
 // POST .../holds WITHOUT the token (must be 401) -> POST .../holds WITH X-Admission-Token on its
@@ -19,7 +19,7 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
-const BASE_URL = __ENV.BASE_URL || 'http://localhost:3000';
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:3000/api';
 const VUS = parseInt(__ENV.ONSALE_VUS || '50', 10);
 const PERFORMANCE_ID = __ENV.PERFORMANCE_ID;
 const POLL_S = parseFloat(__ENV.POLL_SECONDS || '0.25');

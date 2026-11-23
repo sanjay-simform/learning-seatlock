@@ -21,6 +21,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_HEAP_OPTS: '-Xmx512m -Xms512m'
+      KAFKA_MESSAGE_MAX_BYTES: 8388608 # 8MB: a stadium (50k seat) SeedPerformance/snapshot is ~2-3MB, broker default is 1MB
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data

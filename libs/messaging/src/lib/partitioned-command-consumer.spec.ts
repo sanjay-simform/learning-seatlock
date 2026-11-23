@@ -13,7 +13,7 @@ const fake = vi.hoisted(() => {
     static last: FakeConsumer;
     readonly batches: Message[][] = [];
     readonly assigns: Assignment[][] = [];
-    readonly commits: Message[] = [];
+    readonly commitCalls: { sync: boolean; offsets: { topic: string; partition: number; offset: number }[] }[] = [];
     unassigns = 0;
     consumeCalls = 0;
     /** When set, the next consume() stays in flight until the test calls it. */
@@ -52,8 +52,11 @@ const fake = vi.hoisted(() => {
     unassign(): void {
       this.unassigns++;
     }
-    commitMessage(m: Message): void {
-      this.commits.push(m);
+    commit(offsets: { topic: string; partition: number; offset: number }[]): void {
+      this.commitCalls.push({ sync: false, offsets });
+    }
+    commitSync(offsets: { topic: string; partition: number; offset: number }[]): void {
+      this.commitCalls.push({ sync: true, offsets });
     }
     disconnect(cb: () => void): void {
       setImmediate(cb);
@@ -169,7 +172,8 @@ describe('PartitionedCommandConsumer rebalance races (faked librdkafka)', () => 
     await until('post-revoke batch fetched', () => kafka.batches.length === 0);
     await settle();
     expect(handled).toEqual([0]);
-    expect(kafka.commits.map((m) => m.offset)).toEqual([0]);
+    await until('offset committed', () => kafka.commitCalls.length > 0);
+    expect(kafka.commitCalls.flatMap((c) => c.offsets.map((o) => o.offset))).toEqual([1]); // next offset to read: handled 0
     await consumer.stop();
   });
 
@@ -183,8 +187,27 @@ describe('PartitionedCommandConsumer rebalance races (faked librdkafka)', () => 
     await until('assigned', () => kafka.assigns.length === 1);
     kafka.held?.([message(0)]);
     await until('handled', () => handled.length === 1);
-    expect(kafka.commits.map((m) => m.offset)).toEqual([0]);
+    await until('offset committed', () => kafka.commitCalls.length > 0);
+    expect(kafka.commitCalls.flatMap((c) => c.offsets.map((o) => o.offset))).toEqual([1]); // next offset to read: handled 0
     await consumer.stop();
+  });
+
+  // Phase 9: one OffsetCommit per command overran the single-node coordinator (commit RTT 6ms -> 15s,
+  // heartbeats queued behind it, member dropped every ~60s). Commits must be coalesced.
+  it('coalesces commits: many handled commands, one commit of the latest offset, synchronous flush on stop', async () => {
+    const kafka = fake.FakeConsumer.last;
+    kafka.rebalance(fake.ASSIGN, [{ topic: A, partition: 0 }]);
+    await until('assigned', () => kafka.assigns.length === 1);
+    kafka.batches.push(Array.from({ length: 50 }, (_, i) => message(i)));
+    await until('all handled', () => handled.length === 50);
+    expect(kafka.commitCalls.length).toBeLessThanOrEqual(1); // nothing per command
+    await until('timer flush', () => kafka.commitCalls.length === 1);
+    expect(kafka.commitCalls[0]).toEqual({ sync: false, offsets: [{ topic: A, partition: 0, offset: 50 }] });
+
+    kafka.batches.push([message(50)]);
+    await until('handled 51', () => handled.length === 51);
+    await consumer.stop(); // flushes the still-pending offset synchronously, before disconnect
+    expect(kafka.commitCalls.at(-1)).toEqual({ sync: true, offsets: [{ topic: A, partition: 0, offset: 51 }] });
   });
 
   it('does not fetch the next batch until the current one is handled', async () => {

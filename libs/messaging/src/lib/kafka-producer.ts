@@ -10,7 +10,7 @@ export class KafkaProducer {
   private readonly producer: HighLevelProducerType;
 
   constructor(config: ProducerGlobalConfig) {
-    this.producer = new HighLevelProducer(config);
+    this.producer = new HighLevelProducer({ 'message.max.bytes': 8_388_608, ...config }); // match the broker's 8MB (docker-compose); librdkafka default is 1MB
   }
 
   connect(): Promise<void> {

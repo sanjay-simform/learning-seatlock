@@ -9,6 +9,7 @@
 // serving and the test passed only when some other writer was already warm.
 
 import { ChildProcess, spawn } from 'node:child_process';
+import { openSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import path from 'node:path';
@@ -48,7 +49,7 @@ function spawnWriter(): ChildProcess {
   return spawn(NX_BIN, ['run', '@seatlock/seat-writer:serve'], {
     cwd: REPO_ROOT,
     env: { ...env, KAFKA_BROKERS: brokers() },
-    stdio: 'ignore',
+    stdio: process.env['WRITER_LOG'] ? ['ignore', openSync(process.env['WRITER_LOG'], 'a'), openSync(process.env['WRITER_LOG'], 'a')] : 'ignore',
     detached: true, // own process group: nx's serve executor spawns a nested worker
   });
 }
@@ -198,6 +199,82 @@ describe('kill-the-writer mid-flight recovery', () => {
 
     expect(held.length).toBe(1); // no oversell
     expect(missing).toEqual([]); // no lost command
+  }, 240_000);
+
+  // Gap D (Phase 4 item D, widened by Phase 9's coalesced commits): a SIGKILLed writer writes no revoke
+  // snapshot, and restore used to rebuild state from events.v1 but NOT the idempotency keys. A command
+  // redelivered after the crash (or a client retry with the same key) then re-ran against state that
+  // already held the seat and answered SEAT_NOT_AVAILABLE to the buyer who owns it.
+  it('a handled hold is still deduplicated after a SIGKILL restart (keys rebuilt from events.v1)', async () => {
+    await killGroup(writer); // the writer left running by the previous test
+    await waitFor(async () => ((await portFree(PORT)) ? true : undefined), 15_000, `port ${PORT} to be released`);
+
+    const performanceId = `${testRunId()}-dedupe`;
+    const producer = new KafkaProducer({ 'bootstrap.servers': brokers() });
+    await producer.connect();
+    const meta = { correlationId: 'c', causationId: 'c' };
+    const sendHold = (holdId: string) =>
+      producer.send(
+        COMMANDS_TOPIC,
+        performanceId,
+        packEnvelope(
+          HoldSeatsSchema,
+          create(HoldSeatsSchema, { performanceId, seatIds: ['A-1'], holdId, idempotencyKey: holdId, requestedAtMs: BigInt(Date.now()) }),
+          meta,
+        ),
+        PARTITION,
+      );
+    const outcomes = async () => {
+      const seen: { type: string; holdId: string }[] = [];
+      await replayPartitionToEnd({
+        brokers: brokers(),
+        topic: EVENTS_TOPIC,
+        partition: PARTITION,
+        fromOffset: 0,
+        onMessage: (message) => {
+          if (!message.value) return;
+          const event = decodeEvent(unpackEnvelope(message.value));
+          if (event?.performanceId !== performanceId) return;
+          if (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected') seen.push({ type: event.type, holdId: event.holdId });
+        },
+      });
+      return seen;
+    };
+
+    await producer.send(
+      COMMANDS_TOPIC,
+      performanceId,
+      packEnvelope(
+        SeedPerformanceSchema,
+        create(SeedPerformanceSchema, {
+          performanceId,
+          seats: [{ seatId: 'A-1', section: 'orchestra', priceTierId: 'tier-standard' }],
+          requestedAtMs: BigInt(Date.now()),
+        }),
+        meta,
+      ),
+      PARTITION,
+    );
+    writer = spawnWriter();
+    await waitForReady();
+    const h1 = randomUUID();
+    await sendHold(h1);
+    await waitFor(async () => ((await outcomes()).some((o) => o.holdId === h1) ? true : undefined), 120_000, 'h1 outcome'); // writer assigns only after ALL partitions restored (tens of seconds on a dev-sized log)
+
+    await killGroup(writer); // SIGKILL: no revoke snapshot, the in-memory idempotency cache is gone
+    await waitFor(async () => ((await portFree(PORT)) ? true : undefined), 15_000, `port ${PORT} to be released`);
+    writer = spawnWriter();
+    await waitForReady();
+
+    await sendHold(h1); // same key again: crash-redelivery / client retry
+    const h2 = randomUUID();
+    await sendHold(h2); // marker: the partition is serial, so once h2 has an outcome the duplicate h1 has been handled
+    await waitFor(async () => ((await outcomes()).some((o) => o.holdId === h2) ? true : undefined), 120_000, 'h2 outcome');
+    await producer.disconnect();
+
+    const seen = await outcomes();
+    expect(seen.filter((o) => o.holdId === h1)).toEqual([{ type: 'SeatsHeld', holdId: h1 }]); // exactly one outcome, not a rejection
+    expect(seen.filter((o) => o.holdId === h2)).toEqual([{ type: 'SeatsHeldRejected', holdId: h2 }]); // seat is taken
   }, 240_000);
 
   it('SIGTERM leaves the group at once and writes the revoke-time snapshot', async () => {

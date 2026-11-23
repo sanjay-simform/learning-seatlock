@@ -67,6 +67,8 @@ infra down = loud failure, never skip. Covers restart-equivalence (no double cou
 idle flush, checkpoint advance past late/unknown records, atomic flush. ~45s with `-race`. Nx caches the target: use `NX_SKIP_NX_CACHE=true` / `--skip-nx-cache` for live results.
 Throughput: `tools/scripts/bench-ingest.sh` (Go vs Node baseline); numbers in the roadmap Results log.
 
+- chaos (`tools/scripts/src/chaos.ts`, manual, not in `./x check`): `writer-kill`, `kafka-restart`, `projector-outage` against the live dev stack; asserts events.v1 truth + Redis convergence. Results in the roadmap Results log (Phase 9).
+
 ## Rules
 
 - Never assert on log output as a substitute for asserting on state.

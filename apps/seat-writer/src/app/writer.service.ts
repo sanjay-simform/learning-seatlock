@@ -8,7 +8,7 @@
 // commands and on partition revoke -- see snapshot-store.ts.
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { apply, decide, initialSeatMapState, type SeatMapState } from '@seatlock/domain';
+import { applyInPlace, decide, type MutableSeatMapState } from '@seatlock/domain';
 import {
   COMMANDS_TOPIC,
   EVENTS_TOPIC,
@@ -35,12 +35,17 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
   private readonly log = createLogger({ service: 'seat-writer' });
   private readonly brokers = process.env['KAFKA_BROKERS'] ?? 'localhost:19092';
 
-  private readonly partitionState = new Map<number, SeatMapState>();
+  private readonly partitionState = new Map<number, MutableSeatMapState>();
   private readonly idempotencyCaches = new Map<number, IdempotencyCache>();
   private readonly lastEventOffset = new Map<number, number>();
   private readonly commandsSinceSnapshot = new Map<number, number>();
   private readonly readyPartitions = new Set<number>();
-  private readonly producer = new KafkaProducer({ 'bootstrap.servers': this.brokers });
+  private readonly producer = new KafkaProducer({
+    'bootstrap.servers': this.brokers,
+    // Every send is awaited one at a time (commit-after-produce), so librdkafka's default 5ms linger is
+    // pure added latency: measured 6.5ms -> 1.23ms per awaited send (Phase 9).
+    'linger.ms': 0,
+  });
   private consumer?: PartitionedCommandConsumer;
 
   async onModuleInit(): Promise<void> {
@@ -73,9 +78,16 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
 
   private async restorePartition(partition: number): Promise<void> {
     const snapshot = await readSnapshot(this.brokers, partition);
-    let state: SeatMapState = snapshot.state;
+    // Own copy (snapshot.state may be the shared pristine initial state); folded in place below.
+    const state: MutableSeatMapState = { ...snapshot.state };
     let eventsReplayed = 0;
     const fromOffset = snapshot.offset >= 0 ? snapshot.offset + 1 : 0;
+    // Keys of commands handled after the last snapshot are not in it (a SIGKILL writes no revoke snapshot).
+    // Rebuild them from the replayed outcomes, in the order the live path records them: the wire key IS the
+    // holdId (encodeCommand), and every HoldSeats outcome, accepted or rejected, carries it. Without this a
+    // redelivered/retried HoldSeats re-ran against state that already holds the seat and was answered
+    // SEAT_NOT_AVAILABLE (or recreated an expired hold) -- gap D.
+    const idempotencyCache = newIdempotencyCache(IDEMPOTENCY_CACHE_CAPACITY, snapshot.idempotencyKeys);
 
     await replayPartitionToEnd({
       brokers: this.brokers,
@@ -87,14 +99,15 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         const envelope = unpackEnvelope(message.value);
         const event = decodeEvent(envelope);
         if (!event) return; // unrecognized type -- forward-compatible, just skip
-        state = apply(state, event);
+        applyInPlace(state, event);
+        if (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected') idempotencyCache.record(event.holdId);
         eventsReplayed++;
         this.lastEventOffset.set(partition, message.offset);
       },
     });
 
     this.partitionState.set(partition, state);
-    this.idempotencyCaches.set(partition, newIdempotencyCache(IDEMPOTENCY_CACHE_CAPACITY, snapshot.idempotencyKeys));
+    this.idempotencyCaches.set(partition, idempotencyCache);
     this.commandsSinceSnapshot.set(partition, 0);
     this.readyPartitions.add(partition);
     this.log.info(
@@ -144,7 +157,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
     await runWithCorrelation(
       { correlationId: envelope.correlationId, causationId: envelope.eventId },
       async () => {
-        const state = this.partitionState.get(partition) ?? initialSeatMapState;
+        const state = this.partitionState.get(partition) ?? {};
         const events = decide(state, command);
 
         let lastOffset = this.lastEventOffset.get(partition) ?? -1;
@@ -162,7 +175,8 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         // uncommitted -- redelivery just reprocesses the same command against
         // the same prior state. See the concurrency-auditor's "offset committed
         // before effect" check.
-        this.partitionState.set(partition, events.reduce(apply, state));
+        for (const event of events) applyInPlace(state, event); // partition state is owned exclusively by this writer
+        this.partitionState.set(partition, state);
         if (idempotencyKey) cache?.record(idempotencyKey);
 
         this.log.info(

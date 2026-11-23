@@ -6,6 +6,58 @@
 
 import { seatKey, type Command, type DomainEvent, type SeatMapState, type SeatState } from './types.js';
 
+export type MutableSeatMapState = Record<string, SeatState>;
+
+// Derived lookup: performanceId -> holdId -> seat keys that carry that holdId (HELD or SOLD).
+// A cache of the state, never part of it: snapshots and the state shape are unchanged. It exists so
+// ExpireHold/ConfirmReservation are O(seats in the hold), not O(seats in the partition) (Phase 9:
+// ~50 expiries/s at 160k seats). Keyed by state identity: `applyInPlace` maintains an existing index;
+// a state without one (fresh copy, restore) gets it built lazily on first decide. Never mutate a
+// state by any other route.
+type HoldIndex = Map<string, Map<string, Set<string>>>;
+const holdIndexes = new WeakMap<object, HoldIndex>();
+
+function holdIndexFor(state: SeatMapState): HoldIndex {
+  let index = holdIndexes.get(state);
+  if (index) return index;
+  index = new Map();
+  for (const [key, seat] of Object.entries(state)) {
+    if (seat.holdId !== undefined) indexAdd(index, key.slice(0, key.indexOf('::')), seat.holdId, key);
+  }
+  holdIndexes.set(state, index);
+  return index;
+}
+
+function indexAdd(index: HoldIndex, performanceId: string, holdId: string, key: string): void {
+  let holds = index.get(performanceId);
+  if (!holds) index.set(performanceId, (holds = new Map()));
+  let keys = holds.get(holdId);
+  if (!keys) holds.set(holdId, (keys = new Set()));
+  keys.add(key);
+}
+
+function indexRemove(index: HoldIndex, performanceId: string, holdId: string, key: string): void {
+  const holds = index.get(performanceId);
+  const keys = holds?.get(holdId);
+  if (!holds || !keys) return;
+  keys.delete(key);
+  if (keys.size === 0) holds.delete(holdId);
+  if (holds.size === 0) index.delete(performanceId);
+}
+
+/** Seats of one performance carrying `holdId`, as [key, seat], sorted so the emitted seatIds do not
+ *  depend on whether the index was built lazily or maintained incrementally (replay-deterministic). */
+function seatsOfHold(state: SeatMapState, performanceId: string, holdId: string): [string, SeatState][] {
+  const keys = holdIndexFor(state).get(performanceId)?.get(holdId);
+  if (!keys) return [];
+  return [...keys]
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    .flatMap((key) => {
+      const seat = state[key];
+      return seat ? [[key, seat] as [string, SeatState]] : [];
+    });
+}
+
 export const initialSeatMapState: SeatMapState = {};
 
 export function decide(state: SeatMapState, command: Command): readonly DomainEvent[] {
@@ -56,11 +108,8 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
     }
 
     case 'ExpireHold': {
-      // ponytail: O(seats in partition) scan per expiry; index holdId -> keys if profiling shows it matters.
       const prefix = `${command.performanceId}::`;
-      const held = Object.entries(state).filter(
-        ([key, seat]) => key.startsWith(prefix) && seat.status === 'HELD' && seat.holdId === command.holdId,
-      );
+      const held = seatsOfHold(state, command.performanceId, command.holdId).filter(([, seat]) => seat.status === 'HELD');
       if (held.length === 0) return [rejectExpire(command, 'HOLD_NOT_FOUND')];
       const expired = held.every(
         ([, seat]) => seat.expiresAtMs !== undefined && command.nowMs >= seat.expiresAtMs,
@@ -78,9 +127,7 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
 
     case 'ConfirmReservation': {
       const prefix = `${command.performanceId}::`;
-      const mine = Object.entries(state).filter(
-        ([key, seat]) => key.startsWith(prefix) && seat.holdId === command.holdId,
-      );
+      const mine = seatsOfHold(state, command.performanceId, command.holdId);
       const held = mine.filter(([, seat]) => seat.status === 'HELD');
       const sold = mine.filter(([, seat]) => seat.status === 'SOLD');
       // Expired (nowMs >= expiresAtMs) is not confirmable; no expiresAtMs = never expires.
@@ -115,79 +162,81 @@ export function decide(state: SeatMapState, command: Command): readonly DomainEv
 }
 
 /** Total: must never throw. Events are facts that already happened. */
+/** Pure: copies `state` once, then applies. For specs and anywhere a fold must not touch its input. */
 export function apply(state: SeatMapState, event: DomainEvent): SeatMapState {
+  const next: MutableSeatMapState = { ...state };
+  applyInPlace(next, event);
+  return next;
+}
+
+/** MUTATES `state` (O(seats in the event), not O(seats in the partition)). The writer owns its
+ *  partition state exclusively, so it folds with this; a per-event `{...state}` copy cost 8.75ms at
+ *  20k seats and 88ms at 100k (Phase 9 load test). Never pass `initialSeatMapState` or a state
+ *  someone else still reads. Total, never throws: events are facts. */
+export function applyInPlace(state: MutableSeatMapState, event: DomainEvent): void {
+  const index = holdIndexes.get(state); // undefined until a decide built it; then kept in step below
   switch (event.type) {
-    case 'PerformanceSeeded': {
-      const next: Record<string, SeatState> = { ...state };
+    case 'PerformanceSeeded':
       for (const seat of event.seats) {
-        next[seatKey(event.performanceId, seat.seatId)] = {
+        state[seatKey(event.performanceId, seat.seatId)] = {
           status: 'AVAILABLE',
           section: seat.section,
           priceTierId: seat.priceTierId,
         };
       }
-      return next;
-    }
+      return;
 
-    case 'SeatsHeld': {
-      const next: Record<string, SeatState> = { ...state };
+    case 'SeatsHeld':
       for (const seatId of event.seatIds) {
         const key = seatKey(event.performanceId, seatId);
-        const seat = next[key];
+        const seat = state[key];
         if (!seat) continue; // defensive only — decide() never allows this
-        next[key] = {
+        if (index && seat.holdId !== undefined) indexRemove(index, event.performanceId, seat.holdId, key);
+        state[key] = {
           ...seat,
           status: 'HELD',
           holdId: event.holdId,
           ...(event.expiresAtMs !== undefined ? { expiresAtMs: event.expiresAtMs } : {}),
         };
+        if (index) indexAdd(index, event.performanceId, event.holdId, key);
       }
-      return next;
-    }
+      return;
 
-    case 'HoldExpired': {
-      const next: Record<string, SeatState> = { ...state };
+    case 'HoldExpired':
       for (const seatId of event.seatIds) {
         const key = seatKey(event.performanceId, seatId);
-        const seat = next[key];
+        const seat = state[key];
         if (!seat || seat.status !== 'HELD' || seat.holdId !== event.holdId) continue; // defensive: never free someone else's hold or a SOLD seat
-        next[key] = {
-          status: 'AVAILABLE',
-          section: seat.section,
-          priceTierId: seat.priceTierId,
-        };
+        if (index) indexRemove(index, event.performanceId, event.holdId, key);
+        state[key] = { status: 'AVAILABLE', section: seat.section, priceTierId: seat.priceTierId };
       }
-      return next;
-    }
+      return;
 
-    case 'ReservationConfirmed': {
-      const next: Record<string, SeatState> = { ...state };
+    case 'ReservationConfirmed':
       for (const seatId of event.seatIds) {
         const key = seatKey(event.performanceId, seatId);
-        const seat = next[key];
+        const seat = state[key];
         // Only HELD under this hold becomes SOLD; repeat confirms and foreign seats are untouched.
         if (!seat || seat.status !== 'HELD' || seat.holdId !== event.holdId) continue;
-        next[key] = { status: 'SOLD', section: seat.section, priceTierId: seat.priceTierId, holdId: event.holdId };
+        state[key] = { status: 'SOLD', section: seat.section, priceTierId: seat.priceTierId, holdId: event.holdId };
       }
-      return next;
-    }
+      return;
 
-    case 'PerformanceCancelled': {
-      const next: Record<string, SeatState> = { ...state };
+    case 'PerformanceCancelled':
       for (const seatId of event.seatIds) {
         const key = seatKey(event.performanceId, seatId);
-        const seat = next[key];
+        const seat = state[key];
         if (!seat) continue;
-        next[key] = { status: 'CANCELLED', section: seat.section, priceTierId: seat.priceTierId };
+        if (index && seat.holdId !== undefined) indexRemove(index, event.performanceId, seat.holdId, key);
+        state[key] = { status: 'CANCELLED', section: seat.section, priceTierId: seat.priceTierId };
       }
-      return next;
-    }
+      return;
 
     case 'HoldConfirmRejected':
     case 'PerformanceSeedRejected':
     case 'SeatsHeldRejected':
     case 'HoldExpireRejected':
-      return state; // rejections carry no state change
+      return; // rejections carry no state change
   }
 }
 

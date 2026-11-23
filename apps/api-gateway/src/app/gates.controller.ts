@@ -37,6 +37,14 @@ export class GatesController {
     return this.gates.manifest(performanceId, Date.now());
   }
 
+  @Get('performances/:id/gate-report')
+  @ApiOperation({ summary: 'Reconciliation: entered count, duplicate entries, scans of revoked tickets, rejection counts (derived at read time)' })
+  @ApiParam({ name: 'id' })
+  async report(@Param('id', new ParseSafeIdPipe()) performanceId: string, @Headers('x-gate-key') key: string | undefined) {
+    this.auth(key);
+    return this.gates.report(performanceId);
+  }
+
   @Post('gates/:gateId/sync')
   @HttpCode(202)
   @ApiOperation({ summary: 'Offline scanner sync: produces each scan as TicketScanned; the whole batch is rejected on any bad item' })

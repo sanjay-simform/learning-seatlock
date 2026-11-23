@@ -1,10 +1,29 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { orderRedisKey, orderRevokedRedisKey, type Redis } from '@seatlock/messaging';
+import { applyScan, initialGateState, ticketView, type GateState } from '@seatlock/domain';
+import { gateDuplicatesKey, gateEnteredKey, gateScansKey, gateTicketKey, orderRedisKey, orderRevokedRedisKey, type Redis } from '@seatlock/messaging';
 import { SAFE_ID } from './safe-id.pipe.js';
 
 export const GATE_REDIS = 'GATE_REDIS';
 export const MAX_MANIFEST_TICKETS = 50_000;
+export const MAX_REPORT_TICKETS = 50_000;
 const CHUNK = 500;
+const REJECTIONS = ['REJECTED_INVALID', 'REJECTED_REVOKED', 'REJECTED_DUPLICATE_LOCAL'] as const;
+
+export interface GateReport {
+  readonly entered: number;
+  readonly duplicates: { ticketId: string; entryCount: number; first: { gateId: string; deviceSeq: number; scannedAtMs: number } }[];
+  readonly scannedAfterRevocation: string[];
+  readonly rejected: Record<(typeof REJECTIONS)[number], number>;
+  /** true when the entered/duplicate sets exceeded MAX_REPORT_TICKETS: duplicates and scannedAfterRevocation cover only the first MAX read. */
+  readonly truncated: boolean;
+}
+
+async function execAll(p: { exec(): Promise<[Error | null, unknown][] | null> }): Promise<unknown[]> {
+  return ((await p.exec()) ?? []).map(([err, v]) => {
+    if (err) throw err;
+    return v;
+  });
+}
 
 export interface GateManifest {
   readonly revoked: string[];
@@ -64,5 +83,57 @@ export class GateQueryService {
       }
     }
     return { revoked, generatedAtMs: nowMs, truncated };
+  }
+
+  /** Counts are derived here (the projection stores identities, never counters). */
+  async report(performanceId: string): Promise<GateReport> {
+    const entered = await this.redis.scard(gateEnteredKey(performanceId));
+    const rejected = { REJECTED_INVALID: 0, REJECTED_REVOKED: 0, REJECTED_DUPLICATE_LOCAL: 0 };
+    // ponytail: HVALS loads every scan outcome (one per scan); HSCAN in chunks if a performance's scan volume gets large.
+    for (const outcome of await this.redis.hvals(gateScansKey(performanceId))) {
+      if ((REJECTIONS as readonly string[]).includes(outcome)) rejected[outcome as (typeof REJECTIONS)[number]]++;
+    }
+
+    let truncated = entered > MAX_REPORT_TICKETS;
+    const ids = new Set<string>();
+    let cursor = '0';
+    do {
+      const [next, batch] = await this.redis.sscan(gateEnteredKey(performanceId), cursor, 'COUNT', CHUNK);
+      cursor = next;
+      for (const id of batch) if (ids.size < MAX_REPORT_TICKETS) ids.add(id);
+    } while (cursor !== '0' && ids.size < MAX_REPORT_TICKETS);
+    const tickets = [...ids].sort();
+    const revokedKey = orderRevokedRedisKey(performanceId);
+    const scannedAfterRevocation: string[] = [];
+    for (let i = 0; i < tickets.length; i += CHUNK) {
+      const chunk = tickets.slice(i, i + CHUNK);
+      const p = this.redis.pipeline();
+      for (const t of chunk) p.sismember(revokedKey, t.split(':')[0] ?? '');
+      (await execAll(p)).forEach((v, j) => { if (v === 1) scannedAfterRevocation.push(chunk[j] as string); });
+    }
+
+    const dupAll = (await this.redis.smembers(gateDuplicatesKey(performanceId))).sort();
+    if (dupAll.length > MAX_REPORT_TICKETS) truncated = true;
+    const dups = dupAll.slice(0, MAX_REPORT_TICKETS);
+    const duplicates: GateReport['duplicates'] = [];
+    for (let i = 0; i < dups.length; i += CHUNK) {
+      const chunk = dups.slice(i, i + CHUNK);
+      const p = this.redis.pipeline();
+      for (const t of chunk) p.hgetall(gateTicketKey(performanceId, t));
+      (await execAll(p)).forEach((h, j) => {
+        const ticketId = chunk[j] as string;
+        // Reuse the domain fold so "first" and the entry count follow the reference semantics exactly.
+        let state: GateState = initialGateState;
+        for (const [field, ms] of Object.entries(h as Record<string, string>)) {
+          const at = field.lastIndexOf('#');
+          state = applyScan(state, {
+            performanceId, ticketId, gateId: field.slice(0, at), deviceSeq: Number(field.slice(at + 1)), scannedAtMs: Number(ms), outcome: 'ACCEPTED',
+          });
+        }
+        const view = ticketView(state, performanceId, ticketId);
+        if (view) duplicates.push({ ticketId, entryCount: view.entryCount, first: view.first });
+      });
+    }
+    return { entered, duplicates, scannedAfterRevocation, rejected, truncated };
   }
 }

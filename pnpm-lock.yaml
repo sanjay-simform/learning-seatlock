@@ -523,6 +523,21 @@ importers:
 
   libs/domain: {}
 
+  libs/gate-codec:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: ^2.14.1
+        version: 2.14.1
+      '@seatlock/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@seatlock/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@seatlock/messaging':
+        specifier: workspace:*
+        version: link:../messaging
+
   libs/logging:
     dependencies:
       pino:

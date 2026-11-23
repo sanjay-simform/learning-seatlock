@@ -3,7 +3,7 @@
 import { create } from '@bufbuild/protobuf';
 import { ScanOutcome, TicketScannedSchema, type Envelope } from '@seatlock/contracts';
 import type { ScanOutcomeName, TicketScannedFact } from '@seatlock/domain';
-import { packEnvelope, unpackPayload, type EnvelopeMeta, type PackedEnvelope } from '@seatlock/messaging';
+import { packEnvelope, unpackPayload, type PackMeta, type PackedEnvelope } from '@seatlock/messaging';
 import { GateCodecError } from './errors.js';
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -18,7 +18,7 @@ const fromWire = new Map<ScanOutcome, ScanOutcomeName>(
   (Object.entries(toWire) as [ScanOutcomeName, ScanOutcome][]).map(([name, wire]) => [wire, name]),
 );
 
-export function encodeTicketScanned(fact: TicketScannedFact, meta: EnvelopeMeta): PackedEnvelope {
+export function encodeTicketScanned(fact: TicketScannedFact, meta: PackMeta): PackedEnvelope {
   return packEnvelope(
     TicketScannedSchema,
     create(TicketScannedSchema, {

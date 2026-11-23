@@ -13,6 +13,9 @@ export interface EnvelopeMeta {
   readonly causationId: string;
 }
 
+/** packEnvelope input: causationId may be omitted for a root message, then it defaults to the envelope's own eventId. */
+export type PackMeta = Omit<EnvelopeMeta, 'causationId'> & { readonly causationId?: string };
+
 export interface PackedEnvelope {
   readonly bytes: Uint8Array;
   readonly eventId: string;
@@ -22,13 +25,14 @@ export interface PackedEnvelope {
 export function packEnvelope<T extends Message>(
   schema: GenMessage<T>,
   message: T,
-  meta: EnvelopeMeta,
+  meta: PackMeta,
 ): PackedEnvelope {
   const eventId = newId();
+  const causationId = meta.causationId ?? eventId;
   const envelope = create(EnvelopeSchema, {
     eventId,
     correlationId: meta.correlationId,
-    causationId: meta.causationId,
+    causationId,
     occurredAtMs: BigInt(Date.now()),
     type: schema.typeName,
     payload: toBinary(schema, message),
@@ -39,7 +43,7 @@ export function packEnvelope<T extends Message>(
     headers: {
       eventId,
       correlationId: meta.correlationId,
-      causationId: meta.causationId,
+      causationId,
       type: schema.typeName,
     },
   };

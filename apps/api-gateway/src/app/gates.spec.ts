@@ -70,7 +70,7 @@ describe('readGatesConfig', () => {
 
 describe('requireGateKey', () => {
   it('401 on missing, wrong, different-length; passes on exact', () => {
-    for (const bad of [undefined, '', 'x', KEY + 'x', 'z'.repeat(32)]) expect(() => requireGateKey(config, bad)).toThrow(UnauthorizedException);
+    for (const bad of [undefined, '', 'x', [KEY, KEY], [KEY], KEY + 'x', 'z'.repeat(32)]) expect(() => requireGateKey(config, bad)).toThrow(UnauthorizedException);
     expect(() => requireGateKey(config, KEY)).not.toThrow();
   });
 });
@@ -145,6 +145,18 @@ describe('GatesController', () => {
     expect(emitted).toHaveLength(0);
   });
 
+  it('manifest failure -> nothing produced; producer failure mid-batch rejects', async () => {
+    const { emitted, svc } = fakeProducer();
+    const broken = new GateQueryService({ smembers: async () => { throw new Error('redis down'); } } as never);
+    await expect(new GatesController(svc, broken, config).sync('g1', body([scan()]), KEY)).rejects.toThrow('redis down');
+    expect(emitted).toHaveLength(0);
+    let n = 0;
+    const flaky = new CommandProducerService({ emit: () => { if (++n === 2) throw new Error('kafka down'); return of(undefined); } } as never);
+    const c = new GatesController(flaky, new GateQueryService(fakeRedis({}, {}) as never), config);
+    await expect(c.sync('g1', body([scan({ deviceSeq: 1 }), scan({ deviceSeq: 2 })]), KEY)).rejects.toThrow('kafka down');
+    expect(n).toBe(2);
+  });
+
   it('happy path: N envelopes on scans.v1, explicit partition, REJECTED_INVALID substituted, 202 body has manifest', async () => {
     const { c, emitted } = mk(
       { o9: { status: 'REFUNDED', seatIds: '["A-1","B-2"]', performanceId: 'perf-1' } },
@@ -172,6 +184,8 @@ describe('manifest', () => {
       { p: ['o1', 'o2', 'o3', 'o4'] },
     ) as never);
     expect(await q.manifest('p', 5)).toEqual({ revoked: ['o1:A-1', 'o4:C-3'], generatedAtMs: 5, truncated: false });
+    const dup = new GateQueryService(fakeRedis({ o1: { seatIds: '["A-1","A-1"]' } }, { p: ['o1'] }) as never);
+    expect((await dup.manifest('p', 1)).revoked).toEqual(['o1:A-1']);
     const seats = JSON.stringify(Array.from({ length: 100 }, (_, i) => `S${i}`));
     const ids = Array.from({ length: 600 }, (_, i) => `o${String(i).padStart(4, '0')}`);
     const big = new GateQueryService(fakeRedis(Object.fromEntries(ids.map((id) => [id, { seatIds: seats }])), { p: ids }) as never);
@@ -191,6 +205,9 @@ describe('TicketController', () => {
     await expect(mk({ o1: order('PAID') }).tickets('o1')).rejects.toThrow(ConflictException);
     await expect(mk({ o1: order('REFUNDED') }).tickets('o1')).rejects.toThrow(ConflictException);
     await expect(mk({ o1: order('CONFIRMED') }, { 'perf-1': ['o1'] }).tickets('o1')).rejects.toThrow(ConflictException);
+  });
+  it('409 for a CONFIRMED order with no performanceId', async () => {
+    await expect(mk({ o1: { status: 'CONFIRMED', seatIds: '["A-1"]' } }).tickets('o1')).rejects.toThrow(ConflictException);
   });
   it('200: credentials verify with the public key', async () => {
     const res = await mk({ o1: order('CONFIRMED') }).tickets('o1');

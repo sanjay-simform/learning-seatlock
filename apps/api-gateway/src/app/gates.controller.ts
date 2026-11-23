@@ -50,11 +50,14 @@ export class GatesController {
     this.auth(key);
     const now = Date.now();
     const { performanceId, facts } = parseSyncBody(gateId, body, now); // all validation before the first produce
+    // Read-only; computed first so a Redis failure cannot turn already-produced scans into a 500.
+    const manifest = await this.gates.manifest(performanceId, now);
     const correlationId = newId();
     await runWithCorrelation({ correlationId, causationId: correlationId }, async () => {
-      // Sequential: keeps the device's order within the partition.
-      for (const fact of facts) await this.commands.sendScan(fact, { correlationId, causationId: correlationId });
+      // Sequential: keeps the device's order within the partition. A producer failure mid-batch rejects (no 202); the
+      // already-produced prefix is retry-safe because the fold dedupes by (gateId, deviceSeq).
+      for (const fact of facts) await this.commands.sendScan(fact, { correlationId });
     });
-    return { accepted: facts.length, manifest: await this.gates.manifest(performanceId, now) };
+    return { accepted: facts.length, manifest };
   }
 }

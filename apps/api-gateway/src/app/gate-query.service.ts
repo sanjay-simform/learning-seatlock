@@ -56,7 +56,7 @@ export class GateQueryService {
       for (const [j, id] of chunk.entries()) {
         const [err, raw] = res[j] ?? [new Error('missing pipeline result'), null];
         if (err) throw err;
-        for (const seat of parseSeatIds(raw as string | null)) {
+        for (const seat of new Set(parseSeatIds(raw as string | null))) {
           if (revoked.length >= MAX_MANIFEST_TICKETS) { truncated = true; break; }
           revoked.push(`${id}:${seat}`);
         }

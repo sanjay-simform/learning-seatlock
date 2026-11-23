@@ -24,7 +24,7 @@ export class TicketController {
     if (!cfg.enabled) throw new NotFoundException();
     const order = await this.gates.getOrderForTickets(orderId);
     if (!order) throw new NotFoundException('order not found');
-    if (order.status !== 'CONFIRMED' || order.revoked) throw new ConflictException('order has no valid tickets');
+    if (order.status !== 'CONFIRMED' || order.revoked || order.performanceId === '') throw new ConflictException('order has no valid tickets');
     return {
       tickets: order.seatIds.map((seatId) => {
         const ticketId = `${orderId}:${seatId}`;

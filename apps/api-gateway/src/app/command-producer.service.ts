@@ -7,7 +7,7 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { COMMANDS_TOPIC, SAGA_COMMANDS_TOPIC, WAITING_ROOM_COMMANDS_TOPIC, SCANS_TOPIC, DEV_PARTITION_COUNT, partitionForKey, type EnvelopeMeta } from '@seatlock/messaging';
+import { COMMANDS_TOPIC, SAGA_COMMANDS_TOPIC, WAITING_ROOM_COMMANDS_TOPIC, SCANS_TOPIC, DEV_PARTITION_COUNT, partitionForKey, type EnvelopeMeta, type PackMeta } from '@seatlock/messaging';
 import { encodeCommand, keyForCommand } from '@seatlock/seat-map-codec';
 import { encodeSagaCommand, keyForSagaCommand, type SagaCommand } from '@seatlock/checkout-codec';
 import { encodeWaitingRoomCommand, keyForWaitingRoomCommand } from '@seatlock/waiting-room-codec';
@@ -72,7 +72,7 @@ export class CommandProducerService implements OnModuleInit {
   }
 
   /** Device scan fact (TicketScanned) to seatlock.scans.v1, same explicit-partition rule. */
-  async sendScan(fact: TicketScannedFact, meta: EnvelopeMeta): Promise<void> {
+  async sendScan(fact: TicketScannedFact, meta: PackMeta): Promise<void> {
     const packed = encodeTicketScanned(fact, meta);
     const key = keyForTicketScanned(fact);
     await firstValueFrom(

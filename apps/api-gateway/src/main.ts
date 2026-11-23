@@ -1,9 +1,12 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { ensureTopics } from '@seatlock/messaging';
 import { AppModule } from './app/app.module.js';
 
 async function bootstrap() {
+  // Same as realtime-gateway: idempotent create-only, so seatlock.scans.v1 exists before the first sync (fatal if the broker is down).
+  await ensureTopics({ brokers: process.env['KAFKA_BROKERS'] ?? 'localhost:19092' });
   const app = await NestFactory.create(AppModule);
   app.enableCors({ origin: '*' });
   app.setGlobalPrefix('api');

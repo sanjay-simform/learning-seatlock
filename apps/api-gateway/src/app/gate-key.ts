@@ -43,7 +43,7 @@ export function readGatesConfig(env: Record<string, string | undefined>): GatesC
 const sha256 = (s: string): Buffer => createHash('sha256').update(s).digest();
 
 /** 401 unless `given` equals the configured sync key (equal-length digests, so length never leaks or throws). */
-export function requireGateKey(config: GatesConfig, given: string | undefined): void {
+export function requireGateKey(config: GatesConfig, given: string | string[] | undefined): void {
   if (!config.enabled || typeof given !== 'string' || !timingSafeEqual(sha256(given), sha256(config.syncKey))) {
     throw new UnauthorizedException('invalid gate key');
   }

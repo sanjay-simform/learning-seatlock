@@ -59,7 +59,7 @@ otherwise, never committed, never logged). Workflow host: `ADMISSION_TICK_MS` (1
 
 Gate scanning (Phase 8, api-gateway): `GATES_ENABLED` (`true`|`false`, default `false`, anything else aborts startup; disabled = the 4 gate/ticket routes 404, controllers not registered).
 When `true`: `GATE_SYNC_KEY` (>= 32 chars; scanners send it as `X-Gate-Key`) and `TICKET_SIGNING_KEY` (Ed25519 PKCS8 private key PEM, or base64 of the PEM; public key is derived
-for `GET /gates/public-key`) are required; never committed, never logged. `seatlock.scans.v1` is created by `ensureTopics` (the gateway does not call it; seat-writer/workflow/realtime-gateway startup does).
+for `GET /gates/public-key`) are required; never committed, never logged. `seatlock.scans.v1` is created by `ensureTopics` (called at api-gateway and realtime-gateway startup).
 
 Telemetry (Phase 7, `apps/telemetry`): `TELEMETRY_HTTP_PORT` (3005), `TELEMETRY_GRPC_PORT` (50051), `TELEMETRY_TOPIC` (`seatlock.telemetry.v1`), `TELEMETRY_PG_SCHEMA`
 (`public`; tests/benchmarks use run-scoped schemas), plus `KAFKA_BROKERS`/`POSTGRES_URL`. api-gateway: `TELEMETRY_GRPC_URL` (default `127.0.0.1:50051`; `localhost` dial timed out on the dev machine).

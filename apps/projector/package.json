@@ -96,6 +96,7 @@
   "devDependencies": {
     "@nestjs/testing": "^11.0.0",
     "@seatlock/contracts": "workspace:*",
-    "@seatlock/domain": "workspace:*"
+    "@seatlock/domain": "workspace:*",
+    "@seatlock/gate-scanner": "workspace:*"
   }
 }

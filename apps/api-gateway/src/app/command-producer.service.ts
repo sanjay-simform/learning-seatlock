@@ -18,6 +18,9 @@ export const COMMAND_KAFKA_CLIENT = 'COMMAND_KAFKA_CLIENT';
 
 @Injectable()
 export class CommandProducerService implements OnModuleInit {
+  // Test-only override: e2e specs produce scans to a run-scoped topic. Production always uses seatlock.scans.v1.
+  private readonly scansTopic = process.env['API_GATEWAY_SCANS_TOPIC'] ?? SCANS_TOPIC;
+
   constructor(@Inject(COMMAND_KAFKA_CLIENT) private readonly client: ClientKafka) {}
 
   async onModuleInit(): Promise<void> {
@@ -76,7 +79,7 @@ export class CommandProducerService implements OnModuleInit {
     const packed = encodeTicketScanned(fact, meta);
     const key = keyForTicketScanned(fact);
     await firstValueFrom(
-      this.client.emit(SCANS_TOPIC, {
+      this.client.emit(this.scansTopic, {
         key,
         value: Buffer.from(packed.bytes),
         headers: packed.headers,

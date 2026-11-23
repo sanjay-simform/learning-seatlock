@@ -30,5 +30,8 @@ REST + OpenAPI (`/api`, docs `/api/docs`). Produces commands to Kafka; reads Red
 - **Gates**: `GATES_ENABLED` (`true`/`false`, default false; else startup error). When true `GATE_SYNC_KEY` (>= 32 chars) and `TICKET_SIGNING_KEY` (Ed25519 PKCS8 PEM or base64 of it) are required; never logged/echoed. `gate-key.ts` (`readGatesConfig`, `requireGateKey`) injected via `GATES_CONFIG`; `GateQueryService` (Redis via `GATE_REDIS`) only exists when enabled. Scan envelopes omit causationId, so it defaults to the envelope's own eventId (device facts). The gate key is shared and not bound to gateId: any key holder can sync as any gate (accepted).
 - `CommandProducerService`: `send()` -> `seatlock.commands.v1`, `sendSagaCommand()` -> `seatlock.saga-commands.v1`, `sendWaitingRoomCommand()` -> `seatlock.waiting-room-commands.v1`, `sendScan()` -> `seatlock.scans.v1`; all key=performanceId with explicit `partitionForKey` (mandatory).
 
+## Test overrides
+`API_GATEWAY_SCANS_TOPIC` (default `seatlock.scans.v1`): run-scoped scans topic for e2e (`apps/projector/test/gate-reconcile.e2e.spec.ts`); the spec creates it (6 partitions), `ensureTopics` does not.
+
 ## Gotchas
 - Specs (`src/app/gateway.spec.ts`) fake the producer/Redis; no live infra. Vitest has no decorator metadata, so build controllers with `new`.

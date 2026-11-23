@@ -36,5 +36,6 @@ Order/redelivery independent, cross-checked against the domain fold in the live-
 `main.ts` calls `ensureTopics` so a missing saga topic never breaks subscribe.
 
 ## Gotchas
-Test target is live (Kafka/Redis/Postgres up, ports 3002 free, `parallelism: false`); see
-`.claude/rules/testing.md` for spawn-a-service rules.
+Test target is live (Kafka/Redis/Postgres up, ports 3000 + 3002 free, `parallelism: false`, `fileParallelism: false`); see
+`.claude/rules/testing.md` for spawn-a-service rules. `test/gate-reconcile.e2e.spec.ts` also spawns api-gateway (GATES_ENABLED,
+`API_GATEWAY_SCANS_TOPIC`); `test/` is typechecked (`tsconfig.spec.json`).

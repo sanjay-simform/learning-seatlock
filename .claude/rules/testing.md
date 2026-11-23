@@ -35,6 +35,10 @@ Postgres. Covers what only breaks in the real thing:
   workflow SIGKILL mid-queue incl. duplicate join, frozen read model + projection rebuild from zero). Run:
   `pnpm nx test workflow --skip-nx-cache` (needs `infra` + `queues` up, ports 3002/3003 free). ~53s for the file. Asserts on facts replayed
   from the run topic and Redis `wr:*` state, not logs; does not import api-gateway (token covered by its unit specs).
+- gate reconciliation (`apps/projector/test/gate-reconcile.e2e.spec.ts`): spawns real projector + api-gateway (run-scoped scans topic + gate
+  group, private events/saga/waiting-room topics), in-test `libs/gate-scanner` devices, orders seeded into Redis. 5 scenarios: partition
+  (A-then-B == B-then-A report), revocation after manifest, lost-ack resend, tampered credential, rebuild from zero (keys + report identical).
+  Run: `NX_SKIP_NX_CACHE=true pnpm nx test projector` (ports 3000/3002 free). ~45s for the file. CLI twin: `tools/scripts/src/gate-sim.ts`.
 - replay: drop a read model, reset the group, rebuild, assert identical state
 - redelivery: publish the same event twice, assert the projection is unchanged
 - writer restart mid-flight: assert no oversell and no lost command

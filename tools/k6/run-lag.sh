@@ -22,9 +22,8 @@ ACCEPTED=$(rg -o 'http_reqs[. ]+: +[0-9]+' /tmp/lag-k6.out | rg -o '[0-9]+$')
 t1=$(date +%s)
 pnpm exec tsx tools/scripts/src/tally-events.ts "$PID" "$ACCEPTED" 600000 || echo "WRITER DID NOT CATCH UP"
 echo "writer caught up $(( $(date +%s) - t1 ))s after load ended (accepted=$ACCEPTED)"
-while true; do
-  l=$(./x lag | rg -o 'total lag: [0-9]+' | rg -o '[0-9]+' | sort -n | tail -1)
-  echo "t=$(( $(date +%s) - t0 ))s max group lag: $l"
-  [ "$l" = 0 ] && break
-done
-echo "drained t=$(( $(date +%s) - t0 ))s (load ended ~${SECS}s)"
+# Projectors: a leftover backlog from earlier runs can make "drain to 0" take hours, so report the lag
+# now and the drain rate over 10s instead of waiting for zero.
+l1=$(./x lag | rg -o 'total lag: [0-9]+' | rg -o '[0-9]+' | tr '\n' ' '); sleep 10
+l2=$(./x lag | rg -o 'total lag: [0-9]+' | rg -o '[0-9]+' | tr '\n' ' ')
+echo "projector lag (postgres redis) now: $l1 -> 10s later: $l2   (t=$(( $(date +%s) - t0 ))s, load ended ~${SECS}s)"

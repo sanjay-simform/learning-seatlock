@@ -82,6 +82,13 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
     const state: MutableSeatMapState = { ...snapshot.state };
     let eventsReplayed = 0;
     const fromOffset = snapshot.offset >= 0 ? snapshot.offset + 1 : 0;
+    // Keys of commands handled after the last snapshot are not in it (a SIGKILL writes no revoke snapshot).
+    // Rebuild them from the replayed outcomes, in the order the live path records them: the wire key IS the
+    // holdId (encodeCommand), and every HoldSeats outcome, accepted or rejected, carries it. Without this a
+    // redelivered/retried HoldSeats re-ran against state that already holds the seat and was answered
+    // SEAT_NOT_AVAILABLE (or recreated an expired hold) -- gap D.
+    const idempotencyCache = newIdempotencyCache(IDEMPOTENCY_CACHE_CAPACITY, snapshot.idempotencyKeys);
+
     await replayPartitionToEnd({
       brokers: this.brokers,
       topic: eventsTopic,
@@ -93,13 +100,14 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         const event = decodeEvent(envelope);
         if (!event) return; // unrecognized type -- forward-compatible, just skip
         applyInPlace(state, event);
+        if (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected') idempotencyCache.record(event.holdId);
         eventsReplayed++;
         this.lastEventOffset.set(partition, message.offset);
       },
     });
 
     this.partitionState.set(partition, state);
-    this.idempotencyCaches.set(partition, newIdempotencyCache(IDEMPOTENCY_CACHE_CAPACITY, snapshot.idempotencyKeys));
+    this.idempotencyCaches.set(partition, idempotencyCache);
     this.commandsSinceSnapshot.set(partition, 0);
     this.readyPartitions.add(partition);
     this.log.info(

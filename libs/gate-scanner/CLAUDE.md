@@ -15,3 +15,5 @@ State in, new state out; never mutates input; no I/O, clock or random (`nowMs` i
 - Manifest: older `generatedAtMs` ignored; equal = idempotent re-apply. `revoked` holds ticket ids.
 - Ids are untrusted: sets/keys are `performanceId|ticketId` strings in `Set`s (no object keys), so `__proto__` is safe.
 - Copy-on-write sets are O(n) per accepted scan (fine for a gate's few thousand tickets).
+- **Identity contract:** the reconciliation identity is `(gateId, deviceSeq)`. `gateId` must be unique per physical device and `deviceSeq` must never reset (a reinstall/state loss restarting at 1 reuses identities, and the server then treats the new scans as redeliveries: a duplicate entry can be hidden and rejection counts undercount). Nothing enforces this yet; real fix = add a device/boot id to the identity.
+- One performance per device session: sync takes one `performanceId` per batch, `acked` is cumulative by seq and `applyManifest` replaces the whole revoked set.

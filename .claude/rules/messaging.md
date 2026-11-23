@@ -146,6 +146,7 @@ route and log without deserializing the payload.
   global flag, not per partition; `max.poll.interval.ms` (300s) bounds one batch's handling, and a member
   evicted mid-handler can be a zombie (no producer fencing); a revoke waits for the whole restore, and saga
   restore is replay-from-0 with no snapshots, so it must stay well under that 300s.
+- **Phase 8 rollout order.** Deploy the projector BEFORE workflow: an old projector ignores `OrderConfirmed.seat_ids`, so orders confirmed in between have no `seatIds` in the order hash and get no tickets until `orders-redis` is rebuilt. api-gateway gate routes need no ordering (`EventConsumer` reads `scans.v1` from earliest).
 - **Phase 5 rollout order and rollback.** A pre-Phase-5 seat-writer does not know `ConfirmReservation` /
   `CancelPerformance`: it logs `unrecognized command type, skipping` and commits the offset, so the command
   is lost. Deploy seat-writer BEFORE workflow and api-gateway. Rolling seat-writer BACK past Phase 5 is

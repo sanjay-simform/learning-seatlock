@@ -59,7 +59,7 @@ otherwise, never committed, never logged). Workflow host: `ADMISSION_TICK_MS` (1
 
 Gate scanning (Phase 8, api-gateway): `GATES_ENABLED` (`true`|`false`, default `false`, anything else aborts startup; disabled = the 4 gate/ticket routes 404, controllers not registered).
 When `true`: `GATE_SYNC_KEY` (>= 32 chars; scanners send it as `X-Gate-Key`) and `TICKET_SIGNING_KEY` (Ed25519 PKCS8 private key PEM, or base64 of the PEM; public key is derived
-for `GET /gates/public-key`) are required; never committed, never logged. `seatlock.scans.v1` is created by `ensureTopics` (called at api-gateway and realtime-gateway startup). Test-only overrides (not in `.env.example`): `API_GATEWAY_SCANS_TOPIC` (api-gateway), `PROJECTOR_SCANS_TOPIC` and `PROJECTOR_GATE_GROUP_PURPOSE` (projector; defaults `seatlock.scans.v1` / `gate-redis`).
+for `GET /gates/public-key`) are required; never committed, never logged. `seatlock.scans.v1` is created by `ensureTopics` (called at api-gateway, realtime-gateway, projector and workflow startup). Test-only overrides (not in `.env.example`): `API_GATEWAY_SCANS_TOPIC` (api-gateway), `PROJECTOR_SCANS_TOPIC` and `PROJECTOR_GATE_GROUP_PURPOSE` (projector; defaults `seatlock.scans.v1` / `gate-redis`).
 `.env.example` carries `GATES_ENABLED=false` and empty `GATE_SYNC_KEY` / `TICKET_SIGNING_KEY`; the keys have no safe default, so enabling gates requires supplying them.
 
 Telemetry (Phase 7, `apps/telemetry`): `TELEMETRY_HTTP_PORT` (3005), `TELEMETRY_GRPC_PORT` (50051), `TELEMETRY_TOPIC` (`seatlock.telemetry.v1`), `TELEMETRY_PG_SCHEMA`

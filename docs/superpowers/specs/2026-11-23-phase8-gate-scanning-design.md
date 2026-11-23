@@ -1,6 +1,6 @@
-# Phase 8 — Gate scanning (design, DRAFT — awaiting user approval)
+# Phase 8 — Gate scanning (design, approved, built)
 
-Status: draft. Every call below is the assistant's default (user said "just draft it with your defaults"), not a user decision. Nothing is built.
+Status: approved and built. The user approved the draft ("approved, go ahead and build it") on 2026-11-23, but every design call below is still the assistant's default (user said "just draft it with your defaults"), not an individually reviewed user decision — see decisions.md #38.
 
 ## Intent
 Learning goal (roadmap): edge dedup, partition tolerance, reconciliation. Scanners keep admitting people with no

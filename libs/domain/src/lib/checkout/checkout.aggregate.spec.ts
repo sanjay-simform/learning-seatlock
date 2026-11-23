@@ -24,7 +24,7 @@ const started: SagaEvent = {
 const requested = (attempt: number): SagaEvent => ({ type: 'PaymentRequested', ...ref, attempt });
 const succeeded: SagaEvent = { type: 'PaymentSucceeded', ...ref };
 const confirmRequested: SagaEvent = { type: 'ConfirmRequested', ...ref, holdId: 'h1' };
-const confirmed: SagaEvent = { type: 'OrderConfirmed', ...ref };
+const confirmed: SagaEvent = { type: 'OrderConfirmed', ...ref, seatIds: ['A-1'] };
 const refundRequested = (
   reason: 'PAYMENT_UNKNOWN' | 'HOLD_LOST' | 'PERFORMANCE_CANCELLED' | 'LATE_PAYMENT',
 ): SagaEvent => ({ type: 'RefundRequested', ...ref, reason });
@@ -90,6 +90,12 @@ describe('checkout saga — happy path', () => {
 
   it('ReservationConfirmed for the paid hold confirms the order', () => {
     expect(spec.given(paid).when(reservationConfirmed)).toEqual([confirmed]);
+  });
+
+  it('OrderConfirmed carries the input seatIds in order', () => {
+    expect(spec.given(paid).when({ ...reservationConfirmed, seatIds: ['A-1', 'A-2'] })).toEqual([
+      { ...confirmed, seatIds: ['A-1', 'A-2'] },
+    ]);
   });
 
   it('ReservationConfirmed for another hold or performance is ignored', () => {

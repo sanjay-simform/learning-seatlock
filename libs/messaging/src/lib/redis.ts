@@ -19,6 +19,11 @@ export function orderRedisKey(orderId: string): string {
   return `order:${orderId}`;
 }
 
+/** Orders refunded for a performance (a Set of orderIds; gate scanners reject their tickets). */
+export function orderRevokedRedisKey(performanceId: string): string {
+  return `order:perf:${performanceId}:revoked`;
+}
+
 /** Waiting-room queue (a ZSet: member = ticketId, score = seq; WAITING tickets only). */
 export function waitingRoomQueueKey(performanceId: string): string {
   return `wr:${performanceId}:queue`;

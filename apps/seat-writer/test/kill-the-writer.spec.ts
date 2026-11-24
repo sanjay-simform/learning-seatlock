@@ -14,11 +14,13 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   KafkaProducer,
   COMMANDS_TOPIC,
-  EVENTS_TOPIC,
+  DEV_PARTITION_COUNT,
+  createTopic,
+  deleteTopic,
   consumerGroup,
   getConsumerLag,
   replayPartitionToEnd,
@@ -30,8 +32,13 @@ import { create } from '@bufbuild/protobuf';
 import { decodeEvent } from '@seatlock/seat-map-codec';
 // Test-only, read-only group introspection (same exception as libs/messaging's ensure-topics spec).
 import { Kafka, logLevel } from 'kafkajs';
-import { readSnapshot } from '../src/app/snapshot-store.js';
-import { brokers, testRunId } from './test-helpers.js';
+import { brokers, runTopics, testRunId } from './test-helpers.js';
+
+// Private events + snapshots topics for the writer under test (test-helpers.ts says why). snapshot-store reads
+// its topic from the env at import time, so set it first and import dynamically.
+const topics = runTopics();
+process.env['SEAT_WRITER_SNAPSHOTS_TOPIC'] = topics.snapshots;
+const { readSnapshot } = await import('../src/app/snapshot-store.js');
 
 const PARTITION = 0;
 const PORT = 3004;
@@ -48,7 +55,7 @@ function spawnWriter(): ChildProcess {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('NX_')));
   return spawn(NX_BIN, ['run', '@seatlock/seat-writer:serve'], {
     cwd: REPO_ROOT,
-    env: { ...env, KAFKA_BROKERS: brokers() },
+    env: { ...env, KAFKA_BROKERS: brokers(), SEAT_WRITER_EVENTS_TOPIC: topics.events, SEAT_WRITER_SNAPSHOTS_TOPIC: topics.snapshots },
     stdio: process.env['WRITER_LOG'] ? ['ignore', openSync(process.env['WRITER_LOG'], 'a'), openSync(process.env['WRITER_LOG'], 'a')] : 'ignore',
     detached: true, // own process group: nx's serve executor spawns a nested worker
   });
@@ -105,8 +112,15 @@ const waitForReady = () =>
 describe('kill-the-writer mid-flight recovery', () => {
   let writer: ChildProcess | undefined;
 
+  beforeAll(async () => {
+    await createTopic(brokers(), topics.events, DEV_PARTITION_COUNT);
+    await createTopic(brokers(), topics.snapshots, DEV_PARTITION_COUNT);
+  });
+
   afterAll(async () => {
     await killGroup(writer);
+    await deleteTopic(brokers(), topics.events);
+    await deleteTopic(brokers(), topics.snapshots);
   });
 
   it('no lost command, no oversell across a real restart', async () => {
@@ -175,7 +189,7 @@ describe('kill-the-writer mid-flight recovery', () => {
         if (lag.partitions.find((p) => p.partition === PARTITION)?.lag !== 0) return undefined;
         await replayPartitionToEnd({
           brokers: brokers(),
-          topic: EVENTS_TOPIC,
+          topic: topics.events,
           partition: PARTITION,
           fromOffset: nextOffset,
           onMessage: (message) => {
@@ -228,7 +242,7 @@ describe('kill-the-writer mid-flight recovery', () => {
       const seen: { type: string; holdId: string }[] = [];
       await replayPartitionToEnd({
         brokers: brokers(),
-        topic: EVENTS_TOPIC,
+        topic: topics.events,
         partition: PARTITION,
         fromOffset: 0,
         onMessage: (message) => {
@@ -303,7 +317,7 @@ describe('kill-the-writer mid-flight recovery', () => {
     }
 
     // The revoke-time snapshot covers every event this writer appended or replayed.
-    const lag = await getConsumerLag({ brokers: brokers(), groupId: consumerGroup('seat-writer', 'commands'), topic: EVENTS_TOPIC });
+    const lag = await getConsumerLag({ brokers: brokers(), groupId: consumerGroup('seat-writer', 'commands'), topic: topics.events });
     const eventsEnd = lag.partitions.find((p) => p.partition === PARTITION)?.highWaterMarkOffset;
     expect((await readSnapshot(brokers(), PARTITION)).offset).toBe((eventsEnd ?? 0) - 1);
   }, 60_000);

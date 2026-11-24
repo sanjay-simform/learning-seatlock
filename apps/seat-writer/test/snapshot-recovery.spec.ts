@@ -1,10 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seatKey, type SeatMapState } from '@seatlock/domain';
-import { KafkaProducer, replayPartitionToEnd, EVENTS_TOPIC, unpackEnvelope, packEnvelope } from '@seatlock/messaging';
+import { KafkaProducer, replayPartitionToEnd, createTopic, deleteTopic, DEV_PARTITION_COUNT, unpackEnvelope, packEnvelope } from '@seatlock/messaging';
 import { SeedPerformanceSchema } from '@seatlock/contracts';
 import { create } from '@bufbuild/protobuf';
-import { readSnapshot, writeSnapshot } from '../src/app/snapshot-store.js';
-import { brokers, testRunId } from './test-helpers.js';
+import { brokers, runTopics, testRunId } from './test-helpers.js';
+
+// Private topics: the shared dev ones hold load-test history (see test-helpers.ts). snapshot-store reads the
+// snapshots topic name from the env at import time, so set it first and import dynamically.
+const topics = runTopics();
+process.env['SEAT_WRITER_SNAPSHOTS_TOPIC'] = topics.snapshots;
+const { readSnapshot, writeSnapshot } = await import('../src/app/snapshot-store.js');
+
+beforeAll(async () => {
+  await createTopic(brokers(), topics.events, DEV_PARTITION_COUNT);
+  await createTopic(brokers(), topics.snapshots, DEV_PARTITION_COUNT);
+});
+afterAll(async () => {
+  await deleteTopic(brokers(), topics.events);
+  await deleteTopic(brokers(), topics.snapshots);
+});
 
 const DEV_PARTITION_COUNT_TEST_PARTITION = 0; // fixed partition for this test's isolated performanceIds
 
@@ -53,12 +67,12 @@ describe('replay resumes from snapshot offset (live Kafka)', () => {
         }),
         meta,
       );
-      const firstOffset = await producer.send(EVENTS_TOPIC, `${testRunId()}-marker`, packed, partition);
+      const firstOffset = await producer.send(topics.events, `${testRunId()}-marker`, packed, partition);
 
       let seenFirst = false;
       await replayPartitionToEnd({
         brokers: brokers(),
-        topic: EVENTS_TOPIC,
+        topic: topics.events,
         partition,
         fromOffset: firstOffset + 1, // simulates resuming right after a snapshot at firstOffset
         onMessage: (message) => {

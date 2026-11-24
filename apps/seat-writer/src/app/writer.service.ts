@@ -108,8 +108,13 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         const envelope = unpackEnvelope(message.value);
         const event = decodeEvent(envelope);
         if (!event) return; // unrecognized type -- forward-compatible, just skip
-        applyInPlace(state, event);
-        markDirty(dirty, event);
+        // A performance row from an unfinished snapshot is newer than the replay start and already holds
+        // every event up to its own offset: applying those again would fold them twice. Its events still
+        // count for the idempotency keys and the last event offset below.
+        if (message.offset > (snapshot.rowOffsets.get(event.performanceId) ?? -1)) {
+          applyInPlace(state, event);
+          markDirty(dirty, event);
+        }
         if (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected') idempotencyCache.record(event.holdId);
         eventsReplayed++;
         this.lastEventOffset.set(partition, message.offset);

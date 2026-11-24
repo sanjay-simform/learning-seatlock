@@ -29,7 +29,7 @@ import {
 } from '@seatlock/messaging';
 import { HoldSeatsSchema, SeedPerformanceSchema } from '@seatlock/contracts';
 import { create } from '@bufbuild/protobuf';
-import { decodeEvent } from '@seatlock/seat-map-codec';
+import { decodeEvent, encodeEvent, encodeIdempotencyKeys, encodePartitionSnapshot } from '@seatlock/seat-map-codec';
 // Test-only, read-only group introspection (same exception as libs/messaging's ensure-topics spec).
 import { Kafka, logLevel } from 'kafkajs';
 import { brokers, runTopics, testRunId } from './test-helpers.js';
@@ -289,6 +289,101 @@ describe('kill-the-writer mid-flight recovery', () => {
     const seen = await outcomes();
     expect(seen.filter((o) => o.holdId === h1)).toEqual([{ type: 'SeatsHeld', holdId: h1 }]); // exactly one outcome, not a rejection
     expect(seen.filter((o) => o.holdId === h2)).toEqual([{ type: 'SeatsHeldRejected', holdId: h2 }]); // seat is taken
+  }, 240_000);
+
+  // The mid-snapshot crash gap: a snapshot is several rows produced one after another, so a crash leaves some
+  // performances rewritten at the newer offset N and the others (and the completion marker, the idempotency row,
+  // which goes last) at the older one. Restoring from the max row offset replayed from N+1 and a performance whose
+  // row was not rewritten silently lost the events in between: its held seat looked free and could be resold.
+  it('restores exactly from an unfinished snapshot (no lost events, none applied twice)', async () => {
+    await killGroup(writer);
+    await waitFor(async () => ((await portFree(PORT)) ? true : undefined), 15_000, `port ${PORT} to be released`);
+
+    const run = testRunId();
+    const X = `${run}-snapx`;
+    const Y = `${run}-snapy`;
+    const producer = new KafkaProducer({ 'bootstrap.servers': brokers() });
+    await producer.connect();
+    const meta = { correlationId: 'c', causationId: 'c' };
+    const seats = ['A-1', 'A-2'].map((seatId) => ({ seatId, section: 'orchestra', priceTierId: 'tier-standard' }));
+    const emit = (event: Parameters<typeof encodeEvent>[0], key: string) =>
+      producer.send(topics.events, key, encodeEvent(event, meta), PARTITION);
+    const row = (performanceId: string, held: boolean, offset: number) =>
+      producer.send(
+        topics.snapshots,
+        `${performanceId}:${PARTITION}`,
+        encodePartitionSnapshot(
+          {
+            performanceId,
+            offset,
+            seats: {
+              'A-1': { status: held ? 'HELD' : 'AVAILABLE', section: 'orchestra', priceTierId: 'tier-standard', ...(held ? { holdId: `h-${performanceId}` } : {}) },
+              'A-2': { status: 'AVAILABLE', section: 'orchestra', priceTierId: 'tier-standard' },
+            },
+          },
+          meta,
+        ),
+        PARTITION,
+      );
+
+    // events.v1: both performances seeded, then A-1 held in each
+    await emit({ type: 'PerformanceSeeded', performanceId: X, seats }, X);
+    const seededY = await emit({ type: 'PerformanceSeeded', performanceId: Y, seats }, Y);
+    await emit({ type: 'SeatsHeld', performanceId: X, seatIds: ['A-1'], holdId: `h-${X}`, heldAtMs: Date.now() }, X);
+    const heldY = await emit({ type: 'SeatsHeld', performanceId: Y, seatIds: ['A-1'], holdId: `h-${Y}`, heldAtMs: Date.now() }, Y);
+
+    // snapshots.v1: a COMPLETE snapshot at the seeds (rows + marker), then an UNFINISHED one at the last event:
+    // only Y was rewritten (A-1 held), X was not, and no marker followed
+    await row(X, false, seededY);
+    await row(Y, false, seededY);
+    await producer.send(topics.snapshots, `idempotency:${PARTITION}`, encodeIdempotencyKeys({ partition: PARTITION, keys: [], offset: seededY }, meta), PARTITION);
+    await row(Y, true, heldY);
+
+    writer = spawnWriter();
+    await waitForReady();
+
+    // Every attempt to take a seat that is held must be refused, a free one accepted.
+    const attempts = [
+      { performanceId: X, seatId: 'A-1', holdId: randomUUID() }, // held only by an event the unfinished snapshot never covered
+      { performanceId: Y, seatId: 'A-1', holdId: randomUUID() }, // held in the unfinished snapshot's row AND replayed
+      { performanceId: X, seatId: 'A-2', holdId: randomUUID() }, // free
+    ];
+    for (const a of attempts) {
+      await producer.send(
+        COMMANDS_TOPIC,
+        a.performanceId,
+        packEnvelope(
+          HoldSeatsSchema,
+          create(HoldSeatsSchema, { performanceId: a.performanceId, seatIds: [a.seatId], holdId: a.holdId, idempotencyKey: a.holdId, requestedAtMs: BigInt(Date.now()) }),
+          meta,
+        ),
+        PARTITION,
+      );
+    }
+    const outcome = new Map<string, string>();
+    await waitFor(
+      async () => {
+        await replayPartitionToEnd({
+          brokers: brokers(),
+          topic: topics.events,
+          partition: PARTITION,
+          fromOffset: 0,
+          onMessage: (message) => {
+            if (!message.value) return;
+            const event = decodeEvent(unpackEnvelope(message.value));
+            if (event && (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected')) outcome.set(event.holdId, event.type);
+          },
+        });
+        return attempts.every((a) => outcome.has(a.holdId)) ? true : undefined;
+      },
+      120_000,
+      'an outcome for each attempt',
+    );
+    await producer.disconnect();
+
+    expect(outcome.get(attempts[0]?.holdId ?? '')).toBe('SeatsHeldRejected'); // pre-fix: SeatsHeld (oversold)
+    expect(outcome.get(attempts[1]?.holdId ?? '')).toBe('SeatsHeldRejected');
+    expect(outcome.get(attempts[2]?.holdId ?? '')).toBe('SeatsHeld');
   }, 240_000);
 
   it('SIGTERM leaves the group at once and writes the revoke-time snapshot', async () => {

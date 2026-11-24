@@ -23,7 +23,7 @@ async function describeTopicConfig(topic: string): Promise<Record<string, { valu
   try {
     const result = await admin.describeConfigs({
       includeSynonyms: false,
-      resources: [{ type: ConfigResourceTypes.TOPIC, name: topic, configNames: ['retention.ms', 'cleanup.policy'] }],
+      resources: [{ type: ConfigResourceTypes.TOPIC, name: topic, configNames: ['retention.ms', 'cleanup.policy', 'segment.ms', 'min.cleanable.dirty.ratio'] }],
     });
     const entries = result.resources[0]?.configEntries ?? [];
     return Object.fromEntries(entries.map((e) => [e.configName, { value: e.configValue, isDefault: e.isDefault }]));
@@ -44,5 +44,8 @@ describe('createTopics(topicSpecs) against live Kafka', () => {
     expect(events?.['retention.ms']).toEqual({ value: '-1', isDefault: false });
     expect(commands?.['retention.ms']).toEqual({ value: '604800000', isDefault: false });
     expect(snapshots?.['cleanup.policy']).toEqual({ value: 'compact', isDefault: false });
+    // roll + clean early, or the compacted snapshots topic never compacts its one active segment
+    expect(snapshots?.['segment.ms']).toEqual({ value: '300000', isDefault: false });
+    expect(snapshots?.['min.cleanable.dirty.ratio']).toEqual({ value: '0.1', isDefault: false });
   }, 30_000);
 });

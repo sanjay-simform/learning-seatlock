@@ -50,6 +50,39 @@ describe('snapshot round-trip (live Kafka)', () => {
   }, 15_000);
 });
 
+describe('partial snapshots (live Kafka)', () => {
+  // A snapshot may skip a performance that has had no event since its last row. Restore must still return
+  // the exact state: the old row for the skipped performance, the new row for the changed one, and the replay
+  // offset of the newest write.
+  it('restores a skipped (clean) performance from its older row and a changed one from the newer row', async () => {
+    const producer = new KafkaProducer({ 'bootstrap.servers': brokers() });
+    await producer.connect();
+    const partition = 3; // not 0: keeps this test's rows apart from the round-trip test above
+    try {
+      const clean = `${testRunId()}-clean`;
+      const busy = `${testRunId()}-busy`;
+      const seat = (status: 'AVAILABLE' | 'HELD', holdId?: string) => ({ status, section: 's', priceTierId: 't', ...(holdId ? { holdId } : {}) });
+      const first: SeatMapState = {
+        [seatKey(clean, 'A-1')]: seat('HELD', 'hc'),
+        [seatKey(busy, 'A-1')]: seat('AVAILABLE'),
+      };
+      await writeSnapshot({ producer, partition, state: first, offset: 10, idempotencyKeys: ['k1'] });
+
+      // later: only `busy` changed; `clean` is not rewritten
+      const second: SeatMapState = { ...first, [seatKey(busy, 'A-1')]: seat('HELD', 'hb') };
+      await writeSnapshot({ producer, partition, state: second, offset: 20, idempotencyKeys: ['k1', 'k2'], onlyPerformances: new Set([busy]) });
+
+      const restored = await readSnapshot(brokers(), partition);
+      expect(restored.state[seatKey(clean, 'A-1')]).toEqual(seat('HELD', 'hc'));
+      expect(restored.state[seatKey(busy, 'A-1')]).toEqual(seat('HELD', 'hb'));
+      expect(restored.idempotencyKeys).toEqual(['k1', 'k2']);
+      expect(restored.offset).toBe(20);
+    } finally {
+      await producer.disconnect();
+    }
+  }, 15_000);
+});
+
 describe('replay resumes from snapshot offset (live Kafka)', () => {
   it('a message written before the snapshot offset is not re-delivered', async () => {
     const producer = new KafkaProducer({ 'bootstrap.servers': brokers() });

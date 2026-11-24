@@ -45,17 +45,23 @@ export interface WriteSnapshotOptions {
   readonly state: SeatMapState;
   readonly offset: number;
   readonly idempotencyKeys: readonly string[];
+  /** Only these performances get a row. A performance with no event since its last row is skipped: its old
+   *  row still describes it exactly (restore replays events from the max offset across rows, and a skipped
+   *  performance has none in between), and writing it again only adds a redundant multi-MB copy to a
+   *  compacted topic. Omit to write every performance. */
+  readonly onlyPerformances?: ReadonlySet<string>;
 }
 
-/** Snapshots every performance currently known in `partition`, plus the
+/** Snapshots the performances currently known in `partition` (all, or `onlyPerformances`), plus the
  *  idempotency LRU, all at the same `offset` -- every row from one call shares
  *  it by construction, since they're all written from the same in-memory
  *  snapshot instant. */
 export async function writeSnapshot(options: WriteSnapshotOptions): Promise<void> {
-  const { producer, partition, state, offset, idempotencyKeys } = options;
+  const { producer, partition, state, offset, idempotencyKeys, onlyPerformances } = options;
   const meta = { correlationId: `snapshot-${partition}-${offset}`, causationId: `snapshot-${partition}-${offset}` };
 
   for (const [performanceId, seats] of groupByPerformance(state)) {
+    if (onlyPerformances && !onlyPerformances.has(performanceId)) continue;
     const packed = encodePartitionSnapshot({ performanceId, seats, offset }, meta);
     await producer.send(snapshotsTopic, `${performanceId}:${partition}`, packed, partition);
   }

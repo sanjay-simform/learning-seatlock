@@ -8,7 +8,7 @@
 // commands and on partition revoke -- see snapshot-store.ts.
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { applyInPlace, decide, type MutableSeatMapState } from '@seatlock/domain';
+import { applyInPlace, decide, type DomainEvent, type MutableSeatMapState } from '@seatlock/domain';
 import {
   COMMANDS_TOPIC,
   EVENTS_TOPIC,
@@ -25,6 +25,11 @@ import { IdempotencyCache } from './idempotency-cache.js';
 import { newIdempotencyCache, readSnapshot, writeSnapshot } from './snapshot-store.js';
 
 const SNAPSHOT_INTERVAL = 500;
+// A periodic snapshot also waits this long since the partition's last one. Every snapshot row carries a whole
+// performance (a 60k-seat one is ~3MB), so "every 500 commands" meant one per second at 500 commands/s and
+// hundreds of redundant copies on a topic that could not compact them (Phase 9). Replay after a crash is
+// cheap (events are small), so a longer snapshot gap costs little. The revoke-time snapshot is never gated.
+const SNAPSHOT_MIN_INTERVAL_MS = 30_000;
 const IDEMPOTENCY_CACHE_CAPACITY = 10_000;
 // Test-only override (saga e2e): a run-scoped events topic so the setup never replays dev history.
 const eventsTopic = process.env['SEAT_WRITER_EVENTS_TOPIC'] ?? EVENTS_TOPIC;
@@ -39,6 +44,9 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
   private readonly idempotencyCaches = new Map<number, IdempotencyCache>();
   private readonly lastEventOffset = new Map<number, number>();
   private readonly commandsSinceSnapshot = new Map<number, number>();
+  private readonly lastSnapshotAtMs = new Map<number, number>();
+  /** Performances with a state-changing event since their last written snapshot row, per partition. */
+  private readonly dirtyPerformances = new Map<number, Set<string>>();
   private readonly readyPartitions = new Set<number>();
   private readonly producer = new KafkaProducer({
     'bootstrap.servers': this.brokers,
@@ -88,6 +96,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
     // redelivered/retried HoldSeats re-ran against state that already holds the seat and was answered
     // SEAT_NOT_AVAILABLE (or recreated an expired hold) -- gap D.
     const idempotencyCache = newIdempotencyCache(IDEMPOTENCY_CACHE_CAPACITY, snapshot.idempotencyKeys);
+    const dirty = new Set<string>(); // replayed events are newer than every snapshot row, so their performances need a new row
 
     await replayPartitionToEnd({
       brokers: this.brokers,
@@ -100,6 +109,7 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         const event = decodeEvent(envelope);
         if (!event) return; // unrecognized type -- forward-compatible, just skip
         applyInPlace(state, event);
+        markDirty(dirty, event);
         if (event.type === 'SeatsHeld' || event.type === 'SeatsHeldRejected') idempotencyCache.record(event.holdId);
         eventsReplayed++;
         this.lastEventOffset.set(partition, message.offset);
@@ -109,6 +119,8 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
     this.partitionState.set(partition, state);
     this.idempotencyCaches.set(partition, idempotencyCache);
     this.commandsSinceSnapshot.set(partition, 0);
+    this.lastSnapshotAtMs.set(partition, Date.now());
+    this.dirtyPerformances.set(partition, dirty);
     this.readyPartitions.add(partition);
     this.log.info(
       { partition, eventsReplayed, restoredFromSnapshot: snapshot.offset >= 0 },
@@ -124,6 +136,8 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
       this.idempotencyCaches.delete(partition);
       this.lastEventOffset.delete(partition);
       this.commandsSinceSnapshot.delete(partition);
+      this.lastSnapshotAtMs.delete(partition);
+      this.dirtyPerformances.delete(partition);
     }
   }
 
@@ -132,7 +146,19 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
     const cache = this.idempotencyCaches.get(partition);
     const offset = this.lastEventOffset.get(partition);
     if (state === undefined || cache === undefined || offset === undefined) return; // never processed a command yet
-    await writeSnapshot({ producer: this.producer, partition, state, offset, idempotencyKeys: cache.serialize() });
+    const dirty = this.dirtyPerformances.get(partition) ?? new Set<string>();
+    await writeSnapshot({
+      producer: this.producer,
+      partition,
+      state,
+      offset,
+      idempotencyKeys: cache.serialize(),
+      onlyPerformances: dirty,
+    });
+    // Cleared only after every row was produced: a failed write exits the process, so no event is ever
+    // counted as snapshotted that was not.
+    dirty.clear();
+    this.lastSnapshotAtMs.set(partition, Date.now());
     this.log.info({ partition, offset }, 'snapshot written');
   }
 
@@ -175,7 +201,10 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
         // uncommitted -- redelivery just reprocesses the same command against
         // the same prior state. See the concurrency-auditor's "offset committed
         // before effect" check.
-        for (const event of events) applyInPlace(state, event); // partition state is owned exclusively by this writer
+        for (const event of events) {
+          applyInPlace(state, event); // partition state is owned exclusively by this writer
+          markDirty(this.dirtyPerformances.get(partition), event);
+        }
         this.partitionState.set(partition, state);
         if (idempotencyKey) cache?.record(idempotencyKey);
 
@@ -188,9 +217,16 @@ export class WriterService implements OnModuleInit, OnModuleDestroy {
 
     const processed = (this.commandsSinceSnapshot.get(partition) ?? 0) + 1;
     this.commandsSinceSnapshot.set(partition, processed);
-    if (processed >= SNAPSHOT_INTERVAL) {
+    // Not reset while time-gated: the snapshot is taken by the first command after the gap has passed.
+    if (processed >= SNAPSHOT_INTERVAL && Date.now() - (this.lastSnapshotAtMs.get(partition) ?? 0) >= SNAPSHOT_MIN_INTERVAL_MS) {
       this.commandsSinceSnapshot.set(partition, 0);
       await this.snapshotPartition(partition);
     }
   }
+}
+
+/** Rejections carry no state change, so they never make a performance's snapshot row stale. */
+function markDirty(dirty: Set<string> | undefined, event: DomainEvent): void {
+  if (!dirty || event.type.endsWith('Rejected')) return;
+  dirty.add(event.performanceId);
 }

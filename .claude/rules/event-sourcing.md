@@ -46,8 +46,8 @@ partition revoked
 Until a partition is READY, commands for it are **not** processed — the writer pauses that
 partition rather than acting on incomplete state. Serving stale state would allow oversell.
 
-Snapshot = `{ partition, offset, seats: {seatId: {status, holdId, expiresAtMs}} }`, written every
-N commands (default 500) and on revoke. Snapshot writes are idempotent; the compacted topic keeps
+Snapshot = `{ partition, offset, seats: {seatId: {status, holdId, expiresAtMs}} }`, one row per performance, written every
+N commands (default 500, and at most every 30s per partition) and on revoke; only performances with an event since their last row are rewritten. Snapshot writes are idempotent; the compacted topic keeps
 only the newest per key.
 
 ## Hold TTL and expiry

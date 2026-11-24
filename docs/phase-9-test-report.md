@@ -129,6 +129,25 @@ After: projector RSS 400-570MB and flat; committed lag tracks processing (Redis 
 
 The earlier statement that the Redis group was "the slower one" was this artifact, not Redis: it simply had the larger backlog and the worse commit starvation.
 
+### 3.6 Snapshot compaction and write amplification
+
+Root cause of the slow writer restart: `snapshots.v1` is a compacted topic, but compaction only cleans closed segments and the default closes one after 1GB or 7 days, so each partition kept one huge active segment full of superseded snapshots; and every snapshot row carries a whole performance (a 60k-seat one is ~3MB), written every 500 commands, so a busy partition produced one per second.
+
+| Change | Detail |
+|---|---|
+| Topic config | `segment.ms=300000`, `min.cleanable.dirty.ratio=0.1` on creation (`SNAPSHOT_TOPIC_CONFIG`); dev topic altered with a host-network `kafka-configs`; a segment rolls only on the next append, so idle partitions needed one (identical idempotency row re-appended) |
+| Dirty tracking | rows are written only for performances with a state-changing event since their last row (dirty set per partition, cleared after a fully produced snapshot) |
+| Time gate | a periodic snapshot also waits at least 30s since the partition's last one; the revoke-time snapshot is never gated |
+
+| Measured (dev topic) | Before | After |
+|---|---|---|
+| `snapshots.v1` partition sizes (MB, partitions 0-5) | 532 / 308 / 314 / 58 / 8 / 144 | 15 / 5 / 5 / 4 / 8 / 5 |
+| `readSnapshot` partitions 0 / 1 / 2 | 14.4s / 10.6s / 9.9s | 1.6s / 1.2s / 1.2s |
+| Restored state | 62,861 / 84,809 / 75,469 seats | identical (same seats and offsets; 365,385 seats loaded in total) |
+| Writer, all 6 partitions READY | ~40-60s | ~9s after process start |
+
+Tests: unit specs for `writeSnapshot onlyPerformances`, a live partial-snapshot restore spec (a clean performance restored from its older row, a changed one from the newer row, replay offset = the newest write), and the topic configs asserted on the broker. Pre-existing and not changed: a crash in the middle of one snapshot leaves rows at mixed offsets and restore resumes from the max offset, so a performance whose row was not yet rewritten can miss the events in between; the dirty rule does not widen that window.
+
 ## 4. Chaos scenarios (`tools/scripts/src/chaos.ts`)
 
 Fresh one-row performance, ~150 holds/s of distinct seats for 15s, one fault at t=5s, then assertions on state: every accepted (202) request is exactly one `SeatsHeld` in `events.v1`, no seat held twice, the Redis read model (gateway seat map) equals the held set.
@@ -150,14 +169,14 @@ The first `kafka-restart` pass (2,025 accepted) was discarded: a synchronous `do
 | `@seatlock/seat-writer` tests | 9 / 9 pass uncached, incl. `kill-the-writer` (no lost command, no oversell across a real restart; SIGTERM leaves the group at once; the new gap-D case) |
 | `NX_SKIP_NX_CACHE=true ./x check` | **green**, 13 affected projects, 41 tasks (+4 dependency tasks), 9m18s, uncached; includes the live messaging, seat-writer, projector and workflow suites |
 
-Follow-up (after the projector fix): a later uncached `./x check` failed only in `@seatlock/seat-writer:test` with three timeouts (snapshot round-trip 15s limit, writer READY 30s limit, and the dependent SIGTERM case). Cause: the shared dev topics had grown with load-test history, `snapshots.v1` partition 0 was 527MB for ~63k live seats (compacted topic, but one never-rolled segment is never compacted; each snapshot carries the whole partition state), so `readSnapshot` took 14.4s / 10.6s / 9.9s for partitions 0 / 1 / 2 and the writer needed ~60s to restore six partitions. Fixed by running `snapshot-recovery` and `kill-the-writer` on run-scoped events + snapshots topics (`kill-the-writer` 185s -> 34s, 9/9 pass). The underlying issue stays open: snapshot size and compaction (see below).
+Follow-up (after the projector fix): a later uncached `./x check` failed only in `@seatlock/seat-writer:test` with three timeouts (snapshot round-trip 15s limit, writer READY 30s limit, and the dependent SIGTERM case). Cause: the shared dev topics had grown with load-test history, `snapshots.v1` partition 0 was 527MB for ~63k live seats (compacted topic, but one never-rolled segment is never compacted; each snapshot carries the whole partition state), so `readSnapshot` took 14.4s / 10.6s / 9.9s for partitions 0 / 1 / 2 and the writer needed ~60s to restore six partitions. Fixed by running `snapshot-recovery` and `kill-the-writer` on run-scoped events + snapshots topics (`kill-the-writer` 185s -> 34s, 9/9 pass). The underlying issue was then fixed too (section 3.6).
 
 ## 6. Limitations and open items
 
 - One run per scenario; no repeats, so run-to-run variance is unknown. Chaos verifier and oversell proof were not mutation-checked.
 - Load generator, services and brokers share one machine, so absolute numbers understate a real deployment and the load generator competes for CPU.
 - Writer ceiling after the fixes is ~490 holds/s sustained, well below the ~2000/s the gateway accepts; it keeps up only by draining a backlog.
-- Writer restart costs ~40-60s with the accumulated dev data. Measured cause: the compacted `snapshots.v1` never compacts (one active segment) and each snapshot carries the whole partition state written every 500 commands, so a partition holds hundreds of redundant multi-MB snapshots (partition 0: 527MB for ~63k seats; `readSnapshot` 14.4s). Not fixed: needs segment rolling/compaction on the topic (`ensureTopics` cannot alter existing topics) and/or snapshotting by time or state size.
+- Writer restart cost was ~40-60s with the accumulated dev data; fixed in section 3.6 (~9s). A topic created before that change needs the one-off `kafka-configs` alter (see `messaging.md`).
 - Projectors: resolved, see section 3.5. The Postgres group is still ~6x slower per event than the Redis group (one DB round trip per event), which is inherent; the projectors still log every projected event at info (jsonl files grew to 421MB and 878MB).
 - `CancelPerformance` still scans the partition.
 - Chaos does not cover Redis or Postgres restart or wipe (Redis runs without persistence, so a restart loses the read model until a consumer-group reset), RabbitMQ restart during expiry or a saga, network latency or partition, hold expiry during a run, or a second concurrent writer (no producer fencing). Only the Redis read model is asserted, not Postgres.

@@ -29,7 +29,7 @@ Version in the topic name; a breaking schema change means a new topic, never a m
 | `seatlock.scans.v1` | `performanceId` | 6 (dev) | infinite — gate scan facts (`TicketScanned`, Phase 8); written by api-gateway (`POST /gates/:gateId/sync`), read by projector group `seatlock.projector.gate-redis` |
 
 Retention above is what `ensureTopics` (`libs/messaging`) sets at creation: events `retention.ms=-1`,
-commands 7d explicit, snapshots `cleanup.policy=compact`. It cannot alter an existing topic (the
+commands 7d explicit, snapshots `cleanup.policy=compact` + `segment.ms=300000` + `min.cleanable.dirty.ratio=0.1` (compaction only cleans CLOSED segments; the 1GB/7d default left one huge active segment full of superseded snapshots, restore read all of it). It cannot alter an existing topic (the
 client has no `alterConfigs`), so a topic created earlier with broker defaults must be recreated.
 
 Partition count must match across `commands`/`events`/`snapshots` — the writer's state is

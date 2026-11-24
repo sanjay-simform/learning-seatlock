@@ -146,7 +146,15 @@ Root cause of the slow writer restart: `snapshots.v1` is a compacted topic, but 
 | Restored state | 62,861 / 84,809 / 75,469 seats | identical (same seats and offsets; 365,385 seats loaded in total) |
 | Writer, all 6 partitions READY | ~40-60s | ~9s after process start |
 
-Tests: unit specs for `writeSnapshot onlyPerformances`, a live partial-snapshot restore spec (a clean performance restored from its older row, a changed one from the newer row, replay offset = the newest write), and the topic configs asserted on the broker. Pre-existing and not changed: a crash in the middle of one snapshot leaves rows at mixed offsets and restore resumes from the max offset, so a performance whose row was not yet rewritten can miss the events in between; the dirty rule does not widen that window.
+Tests: unit specs for `writeSnapshot onlyPerformances`, a live partial-snapshot restore spec (a clean performance restored from its older row, a changed one from the newer row, replay offset = the newest write), and the topic configs asserted on the broker. The pre-existing mid-snapshot crash gap is fixed too (section 3.7).
+
+### 3.7 Mid-snapshot crash gap
+
+A snapshot is several rows produced one after another (one per performance, then the idempotency row), and restore resumed from the highest row offset. A crash in the middle left some performances rewritten at the newer offset N and the others only at an older one, so the latter lost the events in between and a held seat could be sold again.
+
+Fix (no atomic write, compaction-safe): the idempotency row is written last and is the completion marker, so `readSnapshot().offset` is now that row's offset (the last complete snapshot) and `rowOffsets` carries each performance row's own offset. Restore replays from the marker and does not apply an event to a performance whose row (from an unfinished snapshot) is already accurate to that event's offset.
+
+Test-first: a live spec crafts a complete snapshot, then an unfinished one that rewrote only one of two performances, and restarts a writer. With the old rule a seat that was held in the log was accepted again (`SeatsHeld`, an oversell); with the fix it is refused, the other held seat is refused, and a free seat is accepted. Plus a `readSnapshot` spec. seat-writer target: 14 / 14 uncached.
 
 ## 4. Chaos scenarios (`tools/scripts/src/chaos.ts`)
 

@@ -48,7 +48,7 @@ partition rather than acting on incomplete state. Serving stale state would allo
 
 Snapshot = `{ partition, offset, seats: {seatId: {status, holdId, expiresAtMs}} }`, one row per performance, written every
 N commands (default 500, and at most every 30s per partition) and on revoke; only performances with an event since their last row are rewritten. Snapshot writes are idempotent; the compacted topic keeps
-only the newest per key.
+only the newest per key. The idempotency row is produced LAST and is the completion marker: `snapshot.offset` is ITS offset (the last complete snapshot), never the max row offset, and a performance row newer than it (an unfinished snapshot) is not re-applied during replay (restore skips events at or below that row's own offset).
 
 ## Hold TTL and expiry
 

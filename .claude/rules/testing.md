@@ -67,6 +67,7 @@ infra down = loud failure, never skip. Covers restart-equivalence (no double cou
 idle flush, checkpoint advance past late/unknown records, atomic flush. ~45s with `-race`. Nx caches the target: use `NX_SKIP_NX_CACHE=true` / `--skip-nx-cache` for live results.
 Throughput: `tools/scripts/bench-ingest.sh` (Go vs Node baseline); numbers in the roadmap Results log.
 
+- seat-writer specs (`apps/seat-writer/test`): `snapshot-recovery` and `kill-the-writer` use run-scoped events + snapshots topics (`runTopics()` in `test-helpers.ts`, passed to the writer as `SEAT_WRITER_EVENTS_TOPIC` / `SEAT_WRITER_SNAPSHOTS_TOPIC`; `snapshot-store` reads its topic at import time, so the specs set the env then `await import` it). The shared dev topics accumulate load-test history (snapshots.v1 partition 0 reached 527MB, restore ~60s) and made the specs time out; with private topics `kill-the-writer` takes ~34s instead of ~185s. commands.v1 is still shared, so the developer's own writer must be stopped (ports 3004).
 - chaos (`tools/scripts/src/chaos.ts`, manual, not in `./x check`): `writer-kill`, `kafka-restart`, `projector-outage` against the live dev stack; asserts events.v1 truth + Redis convergence. Results in the roadmap Results log (Phase 9).
 
 ## Rules

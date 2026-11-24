@@ -97,7 +97,7 @@ Fix: `PartitionedCommandConsumer` coalesces commits (latest offset per partition
 | Commit round-trip | p50 4,555ms, max 12,485ms | p50 5.3ms, max 9.6ms |
 | Member failures | one about every 60-70s | none in 6 minutes of load |
 
-Trade-off: a hard crash now redelivers up to ~200ms of already-handled commands instead of one. `EventConsumer` (the projectors) still commits per message.
+Trade-off: a hard crash now redelivers up to ~200ms of already-handled commands instead of one. `EventConsumer` (the projectors) had the same commit flood plus a memory problem, fixed later (section 3.5).
 
 ### 3.3 Stadium profile (50k seats)
 
@@ -115,6 +115,19 @@ Verified: stadium seed projected 50,000 seats to Redis (49,997 AVAILABLE, 3 HELD
 Found by the concurrency audit as widened by the coalesced commits: after a SIGKILL (no revoke snapshot) restore rebuilt state from events but not the idempotency keys, so a retried or redelivered hold with the same key was answered `SEAT_NOT_AVAILABLE` for the buyer who already held the seat (or could recreate an expired hold). Fixed test-first: the new `kill-the-writer` case (hold, SIGKILL, restart, resend the same key) failed with a `SeatsHeldRejected` for the owning buyer, and passes after `restorePartition` records the `holdId` of every replayed `SeatsHeld` / `SeatsHeldRejected`.
 
 The concurrency auditor found no way for two buyers to hold one seat in any of the changed code (read-only review, it did not run tests).
+
+### 3.5 Projectors: out-of-memory crash and commit lag (`EventConsumer`)
+
+Found while investigating why projector lag never drained after the lag runs (~455k events behind, ~100 events/s apparent drain). Two bugs, not slow handlers:
+
+| Bug | Evidence | Fix |
+|---|---|---|
+| Flowing-mode consume with an unbounded promise chain: no backpressure, the whole backlog was buffered in memory | RSS 3.7GB within ~40s of a restart; `FATAL ERROR: Ineffective mark-compacts near heap limit ... JavaScript heap out of memory` at ~4GB; the Nx serve wrapper then waited for changes, so the projector stayed dead ~15 minutes unnoticed | one batch at a time, handled in order, before the next fetch |
+| One OffsetCommit per message | Redis group processed ~5,500 events/s but committed lag fell only ~180/s; Postgres ~1,000/s processed vs ~500/s lag drain; after each crash everything since the last commit was re-read, so it never converged | shared `OffsetCommitter` (coalesced commits, sync flush on stop), also used by `PartitionedCommandConsumer` |
+
+After: projector RSS 400-570MB and flat; committed lag tracks processing (Redis group 368k -> 84k in ~60s, drained in ~2.5 min; Postgres ~1k events/s drained ~290k in ~8 min); no crash. New unit specs: `event-consumer.spec.ts` (no next fetch until the batch is handled; coalesced commits and sync flush on stop) and `offset-committer.spec.ts`. `@seatlock/messaging` and `@seatlock/projector` test targets pass uncached.
+
+The earlier statement that the Redis group was "the slower one" was this artifact, not Redis: it simply had the larger backlog and the worse commit starvation.
 
 ## 4. Chaos scenarios (`tools/scripts/src/chaos.ts`)
 
@@ -137,14 +150,16 @@ The first `kafka-restart` pass (2,025 accepted) was discarded: a synchronous `do
 | `@seatlock/seat-writer` tests | 9 / 9 pass uncached, incl. `kill-the-writer` (no lost command, no oversell across a real restart; SIGTERM leaves the group at once; the new gap-D case) |
 | `NX_SKIP_NX_CACHE=true ./x check` | **green**, 13 affected projects, 41 tasks (+4 dependency tasks), 9m18s, uncached; includes the live messaging, seat-writer, projector and workflow suites |
 
+Follow-up (after the projector fix): a later uncached `./x check` failed only in `@seatlock/seat-writer:test` with three timeouts (snapshot round-trip 15s limit, writer READY 30s limit, and the dependent SIGTERM case). Cause: the shared dev topics had grown with load-test history, `snapshots.v1` partition 0 was 527MB for ~63k live seats (compacted topic, but one never-rolled segment is never compacted; each snapshot carries the whole partition state), so `readSnapshot` took 14.4s / 10.6s / 9.9s for partitions 0 / 1 / 2 and the writer needed ~60s to restore six partitions. Fixed by running `snapshot-recovery` and `kill-the-writer` on run-scoped events + snapshots topics (`kill-the-writer` 185s -> 34s, 9/9 pass). The underlying issue stays open: snapshot size and compaction (see below).
+
 ## 6. Limitations and open items
 
 - One run per scenario; no repeats, so run-to-run variance is unknown. Chaos verifier and oversell proof were not mutation-checked.
 - Load generator, services and brokers share one machine, so absolute numbers understate a real deployment and the load generator competes for CPU.
 - Writer ceiling after the fixes is ~490 holds/s sustained, well below the ~2000/s the gateway accepts; it keeps up only by draining a backlog.
-- Writer restart costs ~40-50s with ~290k seats on its partitions (partitions restore one after another and the writer assigns only after all are done).
-- Projectors: one seat-map group drains about 15x slower than the other after a burst (the Redis group was the slower one in the runs above; not investigated). A clean projection-lag-under-load number needs the backlog gone first.
-- `EventConsumer` still commits per message; `CancelPerformance` still scans the partition.
+- Writer restart costs ~40-60s with the accumulated dev data. Measured cause: the compacted `snapshots.v1` never compacts (one active segment) and each snapshot carries the whole partition state written every 500 commands, so a partition holds hundreds of redundant multi-MB snapshots (partition 0: 527MB for ~63k seats; `readSnapshot` 14.4s). Not fixed: needs segment rolling/compaction on the topic (`ensureTopics` cannot alter existing topics) and/or snapshotting by time or state size.
+- Projectors: resolved, see section 3.5. The Postgres group is still ~6x slower per event than the Redis group (one DB round trip per event), which is inherent; the projectors still log every projected event at info (jsonl files grew to 421MB and 878MB).
+- `CancelPerformance` still scans the partition.
 - Chaos does not cover Redis or Postgres restart or wipe (Redis runs without persistence, so a restart loses the read model until a consumer-group reset), RabbitMQ restart during expiry or a saga, network latency or partition, hold expiry during a run, or a second concurrent writer (no producer fencing). Only the Redis read model is asserted, not Postgres.
 - Crash redelivery window is now ~200ms of handled commands (previously one); idempotency keys older than the 10k-entry LRU are still not deduplicated.
 

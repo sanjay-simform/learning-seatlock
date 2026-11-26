@@ -12,5 +12,6 @@ allowBuilds:
   '@swc/core': true
   esbuild: true
   protobufjs: false # postinstall only checks versions; not needed (grpc-js dep)
+  msgpackr-extract: false # optional native accelerator of bullmq's msgpackr; JS fallback is fine
   sharp: true
   unrs-resolver: true

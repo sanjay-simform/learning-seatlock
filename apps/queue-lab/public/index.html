@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Queue Lab</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--bd:#d9dce1;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700;--act:#0969da}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--card:#161b22;--bd:#30363d;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--act:#58a6ff}}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+h1{font-size:18px;margin:0 0 12px}h2{font-size:13px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}
+.counts{display:flex;gap:8px;flex-wrap:wrap}.c{flex:1;min-width:70px;text-align:center}.c b{display:block;font-size:22px}
+.c span{font-size:11px;color:var(--mut)}
+label{display:block;margin:6px 0 2px;font-size:12px;color:var(--mut)}
+input{width:100%;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{margin:8px 6px 0 0;padding:6px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--act);color:#fff;cursor:pointer}
+button.sec{background:var(--bg);color:var(--fg)}
+.inst{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--bd)}
+.me{font-weight:600;color:var(--act)}
+#jobs{max-height:320px;overflow:auto;font-variant-numeric:tabular-nums}
+.job{display:grid;grid-template-columns:48px 80px 1fr;gap:6px;padding:2px 0;align-items:center;font-size:12px}
+.bar{height:6px;background:var(--bd);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--act)}
+.s-completed{color:var(--ok)}.s-failed{color:var(--bad)}.s-retrying,.s-stalled{color:var(--warn)}.s-active{color:var(--act)}
+#chat{max-height:200px;overflow:auto;font-size:12px;margin-bottom:6px}
+.feed{max-height:180px;overflow:auto;font-size:12px;margin-top:6px}.feed div{padding:2px 0}.msg{padding:2px 0}.tag{color:var(--mut)}
+</style></head><body>
+<h1>Queue Lab <span class="tag" id="me">connecting…</span></h1>
+<div class="grid">
+ <div class="card" style="grid-column:1/-1"><h2>Queue (BullMQ)</h2><div class="counts" id="counts"></div></div>
+ <div class="card"><h2>Enqueue</h2>
+  <label>jobs</label><input id="count" type="number" value="20" min="1" max="1000">
+  <label>failure rate per attempt (0–1)</label><input id="fail" type="number" value="0.3" step="0.1" min="0" max="1">
+  <label>duration ms</label><input id="dur" type="number" value="800">
+  <label>delay ms</label><input id="delay" type="number" value="0">
+  <button id="go">Enqueue</button><button class="sec" id="clear">Clear queue</button>
+  <div class="tag" id="msg"></div></div>
+ <div class="card"><h2>Cluster (live heartbeats)</h2><div id="inst"></div>
+  <p class="tag">Open another server's URL in a second tab; messages and queue stats stay in sync.</p></div>
+ <div class="card"><h2>Broadcast across servers (Socket.io + Redis adapter)</h2>
+  <div id="chat"></div><input id="text" placeholder="type, press Enter" maxlength="200"></div>
+ <div class="card"><h2>Redis Stream · consumer group</h2>
+  <div class="tag" id="sinfo">len –, pending –</div>
+  <p class="tag">Workers XADD every outcome. Each server is a group consumer: an entry is handled by exactly ONE server (see "handled by"), then acked.</p>
+  <div id="stream" class="feed"></div>
+  <label>Replay history from id (0 = beginning)</label><input id="from" value="0">
+  <button class="sec" id="replay">Replay (XRANGE)</button><div id="replayout" class="feed"></div></div>
+ <div class="card"><h2>SSE feed · resumable</h2>
+  <div class="tag" id="sse">connecting…</div>
+  <p class="tag">Plain HTTP push of the same stream; the SSE id is the stream entry id. Drop it, wait, resume: missed entries arrive, none twice.</p>
+  <button class="sec" id="drop">Drop connection</button><button id="resume" disabled>Resume from last id</button>
+  <div id="ssefeed" class="feed"></div></div>
+ <div class="card" style="grid-column:1/-1"><h2>Jobs (latest 40)</h2><div id="jobs"></div></div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let me='';const jobs=new Map();
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const socket=io({transports:['websocket']});
+socket.on('hello',h=>{me=h.instance;$('me').textContent='· connected to '+me});
+socket.on('disconnect',()=>$('me').textContent='· disconnected, retrying…');
+socket.on('stats',s=>{
+  $('counts').innerHTML=['waiting','delayed','active','completed','failed'].map(k=>`<div class="c"><b>${s.counts[k]??0}</b><span>${k}</span></div>`).join('');
+  $('inst').innerHTML=s.instances.map(i=>`<div class="inst"><span class="${i.id===me&&i.kind==='server'?'me':''}">${esc(i.kind)} ${esc(i.id)}${i.port?` <a href="http://${location.hostname}:${i.port}">:${i.port}</a>`:''}</span><span>${i.kind==='server'?i.clients+' clients':`active ${i.active}, done ${i.processed}`}</span></div>`).join('')||'none';
+});
+socket.on('job',j=>{
+  const o=jobs.get(j.id)||{id:j.id,pct:0,worker:'',attempt:1};
+  o.state=j.state;
+  if(j.progress){o.pct=j.progress.pct;o.worker=j.progress.worker;o.attempt=j.progress.attempt}
+  if(j.result){o.worker=j.result.worker;o.pct=100}
+  if(j.reason)o.reason=j.reason;
+  jobs.delete(j.id);jobs.set(j.id,o);
+  if(jobs.size>40)jobs.delete(jobs.keys().next().value);
+  render();
+});
+let t;function render(){clearTimeout(t);t=setTimeout(()=>{
+  $('jobs').innerHTML=[...jobs.values()].reverse().map(j=>`<div class="job"><span>#${esc(j.id)}</span><span class="s-${j.state}">${esc(j.state)}${j.attempt>1?' (try '+j.attempt+')':''}</span><span><div class="bar"><i style="width:${j.pct}%"></i></div><span class="tag">${esc(j.worker)} ${esc(j.reason||'')}</span></span></div>`).join('')},50)}
+socket.on('chat',m=>{const d=document.createElement('div');d.className='msg';
+  d.innerHTML=`${esc(m.text)} <span class="tag">sent via ${esc(m.fromInstance)}, received on ${esc(me)}</span>`;
+  $('chat').prepend(d)});
+$('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.value){socket.emit('chat',e.target.value);e.target.value=''}});
+const line=e=>`<span class="s-${e.type==='completed'?'completed':e.type==='failed'?'failed':'retrying'}">${esc(e.type)}</span> job #${esc(e.jobId)} <span class="tag">${esc(e.worker)} ${esc(e.reason||'')} · ${esc(e.id)}</span>`;
+const prepend=(id,html,max=60)=>{const el=$(id),d=document.createElement('div');d.innerHTML=html;el.prepend(d);while(el.children.length>max)el.lastChild.remove()};
+socket.on('stream',e=>prepend('stream',line(e)+` <b>handled by ${esc(e.consumer)}</b>`));
+socket.on('stats',s=>{$('sinfo').textContent=`stream length ${s.stream.len}, pending (unacked) ${s.stream.pending}`});
+$('replay').onclick=async()=>{const r=await fetch('/api/stream?count=50&from='+encodeURIComponent($('from').value));const rows=await r.json();
+  $('replayout').innerHTML=r.ok?rows.map(e=>`<div>${line(e)}</div>`).join('')||'<div class="tag">empty</div>':esc(rows.error)};
+let es,lastId='';
+function openSse(){es=new EventSource('/api/sse'+(lastId?'?from='+lastId:''));
+  es.onopen=()=>{$('sse').textContent='live'+(lastId?' · resumed after '+lastId:'');$('drop').disabled=false;$('resume').disabled=true};
+  es.addEventListener('stream',m=>{lastId=m.lastEventId;prepend('ssefeed',line(JSON.parse(m.data)))});
+  es.onerror=()=>{$('sse').textContent='reconnecting… (browser sends Last-Event-ID)'}}
+$('drop').onclick=()=>{es.close();$('sse').textContent='dropped · last id '+(lastId||'none');$('drop').disabled=true;$('resume').disabled=false};
+$('resume').onclick=openSse;openSse();
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})}).then(r=>r.json());
+$('go').onclick=async()=>{const r=await post('/api/jobs',{count:+$('count').value,failRate:+$('fail').value,durationMs:+$('dur').value,delayMs:+$('delay').value});$('msg').textContent=r.error||('enqueued '+r.enqueued)};
+$('clear').onclick=async()=>{await post('/api/clear');jobs.clear();render()};
+</script></body></html>

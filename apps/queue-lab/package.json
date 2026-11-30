@@ -30,6 +30,20 @@
           "cwd": "{projectRoot}"
         }
       },
+      "mail": {
+        "continuous": true,
+        "executor": "nx:run-commands",
+        "options": {
+          "parallel": true,
+          "commands": [
+            "tsx src/mail/main.ts smtp",
+            "PORT=4101 tsx src/mail/main.ts server",
+            "WORKER_ID=mail-worker-1 tsx src/mail/main.ts worker",
+            "WORKER_ID=mail-worker-2 tsx src/mail/main.ts worker"
+          ],
+          "cwd": "{projectRoot}"
+        }
+      },
       "typecheck": {
         "executor": "nx:run-commands",
         "options": { "command": "tsc --noEmit -p tsconfig.json", "cwd": "{projectRoot}" }
@@ -40,9 +54,13 @@
     "@socket.io/redis-adapter": "^8.3.0",
     "bullmq": "^5.0.0",
     "ioredis": "^5.0.0",
+    "smtp-server": "^3.21.7",
+    "nodemailer": "^10.6.1",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "@types/smtp-server": "^3.5.13",
     "socket.io-client": "^4.8.3"
   }
 }

@@ -20,10 +20,10 @@ import {
 const MAX_BODY = 4096;
 const STREAM_ID = /^\d+-\d+$/;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const clamp = (v: unknown, lo: number, hi: number, dflt: number): number =>
+export const clamp = (v: unknown, lo: number, hi: number, dflt: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const c of req as AsyncIterable<Buffer>) {

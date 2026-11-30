@@ -5,7 +5,8 @@
  * Run: pnpm exec tsx bench/load.ts [queue|stream|socket|all]   (from apps/queue-lab; needs Redis)
  */
 import { ChildProcess, fork, spawn } from 'node:child_process';
-import { INSTANCES_KEY, newRedis, STREAM, GROUP, publish, Heartbeat } from '../src/shared';
+import { Queue, QueueEvents } from 'bullmq';
+import { INSTANCES_KEY, newRedis, PREFIX, QUEUE, STREAM, GROUP, publish, Heartbeat } from '../src/shared';
 
 const redis = newRedis();
 const procs: ChildProcess[] = [];
@@ -122,6 +123,94 @@ const chunk = (a: unknown[]): Array<[string, unknown]> => {
   return o;
 };
 
+
+// ---------- STRESS: queue with failures, optional worker SIGKILL (exactness check) ----------
+async function stressQueue(o: { workers: number; conc: number; total: number; failRate: number; durationMs: number; killWorkers?: number; label: string }) {
+  await wipe();
+  const servers = await startServers();
+  const ws = Array.from({ length: o.workers }, (_, i) => start('src/main-worker.ts', { WORKER_ID: `sw-${i}`, CONCURRENCY: String(o.conc) }));
+  await until(async () => (await beats('worker')).length >= o.workers, 30_000, 'workers up');
+  const ev = new QueueEvents(QUEUE, { connection: newRedis(), prefix: PREFIX });
+  await ev.waitUntilReady();
+  const done = new Set<string>();
+  const failed = new Set<string>();
+  let dupes = 0;
+  let stalled = 0;
+  const seen = (id: string, into: Set<string>) => {
+    if (done.has(id) || failed.has(id)) dupes++;
+    into.add(id);
+  };
+  ev.on('completed', ({ jobId }) => seen(jobId, done));
+  ev.on('failed', ({ jobId }) => seen(jobId, failed)); // 'failed' = final failure only
+  ev.on('stalled', () => stalled++);
+
+  const t0 = Date.now();
+  let left = o.total;
+  const flood = async () => {
+    while (left > 0) {
+      const n = Math.min(1000, left);
+      left -= n;
+      const r = await fetch(`${URLS[0]}/api/jobs`, { method: 'POST', body: JSON.stringify({ count: n, failRate: o.failRate, durationMs: o.durationMs }) });
+      if (r.status !== 202) throw new Error(`enqueue ${r.status}`);
+    }
+  };
+  await Promise.all([flood(), flood(), flood(), flood()]);
+  const q = new Queue(QUEUE, { connection: newRedis(), prefix: PREFIX });
+  const attempts = async () => (await beats('worker')).reduce((a, b) => a + (b.processed ?? 0), 0);
+  let killedAt = 0;
+  let timedOut = false;
+  try {
+    await until(async () => {
+      if (o.killWorkers && !killedAt && done.size + failed.size >= o.total * 0.3) {
+        ws.slice(0, o.killWorkers).forEach((w) => process.kill(-(w.pid as number), 'SIGKILL')); // hard crash, no graceful close
+        killedAt = Date.now();
+      }
+      const c = await q.getJobCounts('waiting', 'active', 'delayed', 'prioritized');
+      return done.size + failed.size >= o.total || (Object.values(c).every((v) => v === 0) && (await attempts()) > 0);
+    }, 280_000, 'all jobs reach a final state');
+  } catch {
+    timedOut = true;
+  }
+  const secs = (Date.now() - t0) / 1000;
+  await sleep(1500); // heartbeat carries the last counters
+  const left2 = await q.getJobCounts('waiting', 'active', 'delayed');
+  const att = await attempts();
+  const final = done.size + failed.size;
+  console.log(
+    `S ${o.label}: workers=${o.workers} conc=${o.conc} jobs=${fmt(o.total)} failRate=${o.failRate} | ${secs.toFixed(1)}s ${fmt(final / secs)} jobs/s | completed ${fmt(done.size)} failed(final) ${fmt(failed.size)} (${((failed.size / o.total) * 100).toFixed(1)}%, expected ~${(o.failRate ** 3 * 100).toFixed(1)}%) | events-seen finals ${fmt(final)} (BullMQ events stream is capped: can undercount under flood) | still in queue ${JSON.stringify(left2)} | worker attempts ${fmt(att)} | duplicate finals ${dupes} | stalled events ${stalled}${killedAt ? ` | killed ${o.killWorkers} workers at ${((killedAt - t0) / 1000).toFixed(1)}s` : ''}${timedOut ? ' | TIMED OUT' : ''}`,
+  );
+  void Promise.race([Promise.all([ev.close(), q.close()]), sleep(3000)]);
+  [...ws, ...servers].forEach(stop);
+  await sleep(1500);
+}
+
+// ---------- STRESS: SIGKILL a stream consumer mid-drain (XAUTOCLAIM must recover its pending entries) ----------
+async function streamKill(total: number) {
+  await wipe();
+  const servers = await startServers();
+  await sleep(1500);
+  for (let i = 0; i < total; i += 1000) {
+    const pipe = redis.pipeline();
+    for (let j = 0; j < 1000; j++) pipe.xadd(STREAM, 'MAXLEN', '~', 100_000, '*', 'type', 'completed', 'jobId', String(i + j), 'worker', 'bench');
+    await pipe.exec();
+    if (i === 3000) process.kill(-(servers[0]?.pid as number), 'SIGKILL'); // dies while entries are delivered but un-acked
+  }
+  const t0 = Date.now();
+  let maxPending = 0;
+  let row: Record<string, unknown> = {};
+  await until(async () => {
+    row = Object.fromEntries(chunk(((await redis.xinfo('GROUPS', STREAM)) as Array<unknown[]>)[0] ?? []));
+    maxPending = Math.max(maxPending, Number(row['pending']));
+    return (row['lag'] === 0 || row['lag'] === null) && row['pending'] === 0;
+  }, 120_000, 'group fully acked');
+  const consumers = (await redis.xinfo('CONSUMERS', STREAM, GROUP)) as Array<unknown[]>;
+  console.log(
+    `S stream-kill: ${fmt(total)} entries, server A SIGKILLed mid-delivery | all acked after ${((Date.now() - t0) / 1000).toFixed(1)}s more | pending (unacked) max seen ${maxPending}, final ${row['pending']}, lag ${row['lag']} | consumers ${consumers.map((c) => { const o = Object.fromEntries(chunk(c)); return `${o['name']}:pending=${o['pending']}`; }).join(' ')}`,
+  );
+  servers.forEach(stop);
+  await sleep(1000);
+}
+
 // ---------- C: socket.io fan-out across 2 servers ----------
 function ask<T>(c: ChildProcess, msg: object, ev: string): Promise<T> {
   return new Promise((res) => {
@@ -169,9 +258,18 @@ async function socketBench(totalClients: number, rates: number[], secs: number) 
       await socketBench(400, [100, 300, 600, 1000], 5);
       await socketBench(2000, [50, 100, 200, 400], 5);
     }
+    if (which === 'stress-queue' || which === 'stress-ceiling') {
+      await stressQueue({ label: 'ceiling', workers: 8, conc: 100, total: 100_000, failRate: 0, durationMs: 10 });
+      if (which === 'stress-ceiling') return;
+      await stressQueue({ label: 'heavy-failures', workers: 4, conc: 50, total: 20_000, failRate: 0.5, durationMs: 10 });
+      await stressQueue({ label: 'worker-crash', workers: 4, conc: 50, total: 20_000, failRate: 0, durationMs: 100, killWorkers: 2 });
+    }
+    if (which === 'stress-stream') await streamKill(30_000);
+    if (which === 'stress-socket') await socketBench(10_000, [10, 20, 40, 80], 8);
   } finally {
     procs.forEach(stop);
     await wipe();
     redis.disconnect();
+    process.exit(0); // spawned/detached handles would otherwise keep this alive
   }
 })().catch((e) => (console.error(e), process.exit(1)));

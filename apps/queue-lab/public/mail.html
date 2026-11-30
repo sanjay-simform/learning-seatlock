@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bulk Mailer</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--bd:#d9dce1;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700;--act:#0969da}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--card:#161b22;--bd:#30363d;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--act:#58a6ff}}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+h1{font-size:18px;margin:0 0 12px}h2{font-size:13px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}
+.wide{grid-column:1/-1}.tag{color:var(--mut);font-size:12px}
+label{display:block;margin:6px 0 2px;font-size:12px;color:var(--mut)}
+input{width:100%;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{margin:8px 6px 0 0;padding:6px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--act);color:#fff;cursor:pointer}
+button.sec{background:var(--bg);color:var(--fg)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:12px}
+td,th{padding:4px 6px;border-bottom:1px solid var(--bd);text-align:right}th:first-child,td:first-child{text-align:left}
+.bar{height:6px;background:var(--bd);border-radius:3px;overflow:hidden;min-width:80px}.bar i{display:block;height:100%;background:var(--ok)}
+.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
+</style></head><body>
+<h1>Bulk Mailer <span class="tag" id="msg"></span></h1>
+<div class="grid">
+ <div class="card"><h2>Send limit</h2>
+  <label>emails per minute (all workers together)</label><input id="rate" type="number" min="1" max="1000000">
+  <button id="setrate">Apply</button>
+  <p class="tag">Applies to batches enqueued from now on. Batches already enqueued keep the limit they were created with.</p></div>
+ <div class="card"><h2>New campaign</h2>
+  <label>recipients (max 1,000,000)</label><input id="total" type="number" value="5000">
+  <label>% bounce (5xx, straight to DLQ)</label><input id="bounce" type="number" value="2">
+  <label>% flaky (4xx twice, then ok = retries)</label><input id="flaky" type="number" value="5">
+  <label>% dead (4xx always = DLQ after retries)</label><input id="dead" type="number" value="1">
+  <button id="go">Start</button><span class="tag" id="gomsg"></span></div>
+ <div class="card"><h2>Queues &amp; workers</h2><div id="q"></div><div id="workers" class="tag"></div>
+  <button class="sec" id="requeue">Requeue DLQ (up to 1000)</button></div>
+ <div class="card wide"><h2>Campaigns</h2>
+  <table><thead><tr><th>id</th><th>progress</th><th>sent</th><th>bounced</th><th>dead</th><th>retried</th><th>limit used</th><th>sent/min</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+ <div class="card wide"><h2>Dead letters (latest 20)</h2><div id="dlq" class="tag"></div></div>
+</div>
+<script>
+const $=(i)=>document.getElementById(i), api=async(m,u,b)=>{const r=await fetch(u,{method:m,body:b&&JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
+const flash=(t)=>{$('msg').textContent=t;setTimeout(()=>$('msg').textContent='',4000)};
+const prev={};let rateSet=false;
+$('setrate').onclick=()=>api('PUT','/api/mail/config',{ratePerMin:+$('rate').value}).then(()=>flash('limit saved: next batches')).catch(e=>flash(e.message));
+$('go').onclick=()=>api('POST','/api/mail/campaigns',{total:+$('total').value,bouncePct:+$('bounce').value,flakyPct:+$('flaky').value,deadPct:+$('dead').value}).then(r=>flash('started '+r.id)).catch(e=>flash(e.message));
+$('requeue').onclick=()=>api('POST','/api/mail/dlq/requeue',{}).then(r=>flash('requeued '+r.requeued)).catch(e=>flash(e.message));
+const n=(x)=>Number(x||0).toLocaleString();
+async function tick(){
+ try{
+  const s=await api('GET','/api/mail/state');
+  if(!rateSet){$('rate').value=s.ratePerMin;rateSet=true}
+  $('q').innerHTML=`batches waiting <b>${s.batches.waiting}</b> · active <b>${s.batches.active}</b> · retrying <b class="warn">${s.batches.delayed}</b> · DLQ <b class="bad">${s.dlq}</b>`;
+  $('workers').textContent='workers: '+(s.workers.map(w=>`${w.id} (sent ${n(w.sent)}, active ${w.active})`).join(' · ')||'none alive');
+  const now=Date.now();
+  $('rows').innerHTML=s.campaigns.map(c=>{
+   const total=+c.total,done=+c.settled,p=prev[c.id],rate=p&&now>p.t?Math.round((+c.sent-p.sent)*60000/(now-p.t)):0;prev[c.id]={t:now,sent:+c.sent};
+   const st=c.status==='cancelled'?'cancelled':(done>=total?'done':'');
+   return `<tr><td>${c.id} ${st}</td><td><div class="bar"><i style="width:${total?done/total*100:0}%"></i></div>${n(done)}/${n(total)}</td><td class="ok">${n(c.sent)}</td><td class="bad">${n(c.bounced)}</td><td class="bad">${n(c.dead)}</td><td class="warn">${n(c.retried)}</td><td>${n(c.lastRate)}/min</td><td>${st?'':n(rate)}</td><td>${st?'':`<button class="sec" onclick="api('POST','/api/mail/campaigns/${c.id}/cancel')">cancel</button>`}</td></tr>`}).join('');
+  const d=await api('GET','/api/mail/dlq');
+  $('dlq').innerHTML=d.sample.map(x=>`${x.cid} · ${x.reason} · ${x.to} · ${x.error}`).join('<br>')||'empty';
+ }catch(e){flash(e.message)}
+}
+tick();setInterval(tick,1000);
+</script></body></html>

@@ -67,3 +67,73 @@ No message was lost in any run. Latency is the degrading dimension: p99 < 1s up 
 | Socket.io scaling across multiple servers | Met for 2 servers on one machine: 100% delivery with 2,000 clients, adapter fan-out proven in `test/lab.spec.ts` |
 
 Untested here: XAUTOCLAIM reclaim of a dead consumer's pending entries.
+
+---
+
+# Stress tests (second pass)
+
+Same machine and caveats as above (one run each, loadgen on the same host). Run: `pnpm exec tsx bench/load.ts stress-ceiling | stress-queue | stress-stream | stress-socket` from `apps/queue-lab`.
+
+## S1. BullMQ ceiling: 8 workers, concurrency 100, 100,000 jobs
+
+| Metric | Result |
+|---|---|
+| Drain time | 12.7 s = **7,382 jobs/s** (~59k events/s at ~8 events/job) |
+| Queue state after | waiting 0, active 0, delayed 0 |
+| Worker attempts | exactly 100,000 (no loss, no duplicate execution) |
+| Events seen by the bench's `QueueEvents` | 93,805 (6.2% fewer) |
+
+Measurement lesson: the first run of this test reported "6,084 lost / 328 jobs/s / timed out". It was a measurement artifact: BullMQ's events stream is capped (~10k entries), so a `QueueEvents` listener that falls behind under a flood silently misses events. Correctness is now judged from queue state in Redis plus worker attempt counters. **Consequence for the app: under a flood the UI's live job feed (which relays `QueueEvents`) can miss events; the queue itself loses nothing.**
+
+## S2. Heavy failures: 50% per-attempt failure, 3 attempts with backoff, 20,000 jobs, 4 workers
+
+6.0 s (3,335 jobs/s). Final failures 2,554 = 12.8% (expected 0.5^3 = 12.5%); completed 17,446; nothing left in the queue; 0 duplicate finals.
+
+## S3. Worker crash: 4 workers, 2 SIGKILLed at 30% progress, 20,000 jobs of ~100 ms
+
+All 20,000 completed, 0 failed, 0 duplicate finals. 100 `stalled` events (= 2 killed workers x 50 in-flight jobs) were recovered by the surviving workers; the run took 59 s instead of ~20 s because stalled jobs are only detected on BullMQ's 30 s stalled-check interval.
+
+## S4. Stream consumer killed mid-delivery (XAUTOCLAIM)
+
+30,000 entries, server A SIGKILLed while draining. Up to 40 entries were delivered but un-acked (pending max 40). Server B reclaimed them (idle > 10 s); everything acked 12.2 s after the last add, final pending 0, lag 0. This closes the "reclaim not tested" gap listed above.
+
+## S5. Socket.io: 10,000 connections across 2 servers (5,000 each, 0 failures)
+
+| Rate | Sent | Deliveries | Delivered | Deliveries/s | Latency p50 / p95 / p99 / max (ms) |
+|---|---|---|---|---|---|
+| 10 msg/s | 77 | 770,000 | 100% | 96,250 | 54 / 120 / 161 / 213 |
+| 20 msg/s | 140 | 1,400,000 | 100% | 175,000 | 134 / 338 / 398 / 461 |
+| 40 msg/s | 312 | 3,120,000 | 100% | 390,000 | 972 / 1,809 / 2,090 / 2,485 |
+| 80 msg/s | 556 | 4,665,963 | 83.9% | 583,245 | 2,251 / 4,344 / 5,063 / 5,676 |
+
+Findings:
+- 10,000 concurrent connections were accepted with no failures (not pushed further; memory on the box was ~2.6 GB available afterwards).
+- Latency p99 stays under 1 s up to ~175k deliveries/s at 10k clients, and under ~400k deliveries/s at 2k clients. The knee is fan-out volume (messages/s x clients), not connection count.
+- At 80 msg/s x 10k clients (800k deliveries/s offered) the system saturates: the sender only got 556 of ~640 attempted messages out, latency reached 5 s, and 16% of deliveries had not landed when counting stopped (2 s after sending ended), so that row is a backlog, not necessarily permanent loss.
+
+## Summary of limits found on this machine
+
+| Area | Limit observed |
+|---|---|
+| BullMQ | ≥ 7.4k jobs/s with 8 workers (ceiling not reached on the Redis side); at-least-once with no loss through worker SIGKILL, recovery gated by the 30 s stalled check |
+| Streams | ~9.3k entries/s consumed by the group (serial XACK per entry per server); consumer-crash recovery works |
+| Socket.io | 10k connections OK; ~400k-500k deliveries/s sustainable per box; beyond that latency climbs into seconds and backlog builds |
+| UI event feed | lossy above ~25k events/s because it relays BullMQ's capped events stream |
+
+---
+
+# Bulk mailer (`src/mail/`)
+
+Same machine and caveats (one run each, loadgen + fake SMTP + Redis on the same host). Design and run commands: `apps/queue-lab/CLAUDE.md`.
+
+| Run | Setup | Result |
+|---|---|---|
+| Smoke | 20k recipients, bounce 1% / flaky 2%, 2 workers x concurrency 2, limit 600k/min | done in ~14 s = ~1.4k mails/s; 19,800 sent, 200 bounced -> DLQ; counts exact |
+| Stress | 100k recipients, same worker setup | ~80 s (~1.2k mails/s); counts exact; fake SMTP accepted exactly 97,000 (3% bounced/dead never accepted) |
+| Provider cap | fake SMTP cap 100 per 2 min, 4 workers, 1M-recipient campaign (cancelled after observation) | UI limit 50/min: 100 sent in 119 s, ~0 throttled. UI limit 600/min: 469 `450 4.7.1` throttled in 60 s |
+
+Findings:
+- The shared Redis token bucket holds the configured rate across workers; a UI limit change reaches only batches enqueued after it (test-proven).
+- A sender configured above the provider cap gets 450s, burns retries and lands in the DLQ; keep the UI limit <= the provider cap. There is no automatic slow-down on 450s, and a throttled recipient is retried only after its 500-recipient batch pass ends.
+- A literal 1M run at 100 mails / 2 min would take ~14 days; it was not run to completion.
+- First 100k attempt showed doubled counters: two stress scripts ran concurrently (harness error), not a duplicate-send bug; the clean rerun is the number above.

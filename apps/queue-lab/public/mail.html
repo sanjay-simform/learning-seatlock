@@ -2,62 +2,144 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bulk Mailer</title>
 <style>
-:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--bd:#d9dce1;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700;--act:#0969da}
-@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--card:#161b22;--bd:#30363d;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--act:#58a6ff}}
-*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
-h1{font-size:18px;margin:0 0 12px}h2{font-size:13px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}
-.wide{grid-column:1/-1}.tag{color:var(--mut);font-size:12px}
-label{display:block;margin:6px 0 2px;font-size:12px;color:var(--mut)}
-input{width:100%;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
-button{margin:8px 6px 0 0;padding:6px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--act);color:#fff;cursor:pointer}
-button.sec{background:var(--bg);color:var(--fg)}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:12px}
-td,th{padding:4px 6px;border-bottom:1px solid var(--bd);text-align:right}th:first-child,td:first-child{text-align:left}
-.bar{height:6px;background:var(--bd);border-radius:3px;overflow:hidden;min-width:80px}.bar i{display:block;height:100%;background:var(--ok)}
-.bad{color:var(--bad)}.warn{color:var(--warn)}.ok{color:var(--ok)}
-</style></head><body>
-<h1>Bulk Mailer <span class="tag" id="msg"></span></h1>
+/* Material 3 semantic roles (hand-mapped, no library): light + dark */
+:root{color-scheme:light dark;
+--surface:#fbf8fd;--on-surface:#1b1b1f;--on-surface-var:#46464f;--outline:#777680;--outline-var:#c7c5d0;
+--sc:#efedf1;--sc-high:#e9e7ec;
+--primary:#4a52c0;--on-primary:#fff;--pc:#e0e0ff;--on-pc:#000a6b;
+--ok:#1b6c3a;--ok-c:#b5f1c0;--on-ok-c:#00210d;
+--warn:#7a5900;--warn-c:#ffdf9e;--on-warn-c:#261900;
+--err:#ba1a1a;--err-c:#ffdad6;--on-err-c:#410002;
+--r-s:8px;--r-m:12px;--r-l:16px;--r-xl:28px}
+@media(prefers-color-scheme:dark){:root{
+--surface:#131316;--on-surface:#e4e1e6;--on-surface-var:#c7c5d0;--outline:#918f9a;--outline-var:#46464f;
+--sc:#1f1f23;--sc-high:#2a2a2d;
+--primary:#bec2ff;--on-primary:#1a1f8f;--pc:#323aa6;--on-pc:#e0e0ff;
+--ok:#9ad5a6;--ok-c:#00531f;--on-ok-c:#b5f1c0;
+--warn:#f0c15b;--warn-c:#5b4300;--on-warn-c:#ffdf9e;
+--err:#ffb4ab;--err-c:#93000a;--on-err-c:#ffdad6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface);color:var(--on-surface);font:400 14px/20px system-ui,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:16px}
+h1{font:500 28px/36px system-ui,sans-serif;margin:0 0 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h2{font:500 16px/24px system-ui,sans-serif;margin:0 0 12px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.card{background:var(--sc);border-radius:var(--r-l);padding:16px;min-width:0}
+.wide{grid-column:1/-1}
+.sup{color:var(--on-surface-var);font-size:12px;line-height:16px;margin:8px 0 0}
+/* fields: outlined */
+.field{display:block;margin:0 0 12px}
+.field span{display:block;font-size:12px;line-height:16px;color:var(--on-surface-var);margin-bottom:4px}
+input{width:100%;height:48px;padding:0 16px;border:1px solid var(--outline);border-radius:var(--r-s);background:transparent;color:var(--on-surface);font:inherit}
+input:hover{border-color:var(--on-surface)}
+input:focus-visible{outline:2px solid var(--primary);outline-offset:-1px;border-color:var(--primary)}
+/* buttons: filled / tonal / outlined, 40px, state layers */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;height:40px;min-width:48px;padding:0 24px;margin:4px 8px 0 0;border:0;border-radius:20px;font:500 14px/20px system-ui,sans-serif;cursor:pointer;background:var(--primary);color:var(--on-primary);overflow:hidden}
+.btn.tonal{background:var(--pc);color:var(--on-pc)}
+.btn.out{background:transparent;color:var(--primary);box-shadow:inset 0 0 0 1px var(--outline)}
+.btn.err{background:var(--err-c);color:var(--on-err-c)}
+.btn.sm{height:32px;padding:0 12px;margin:0;font-size:12px}
+.btn::after{content:"";position:absolute;inset:0;background:currentColor;opacity:0;transition:opacity .12s}
+.btn:hover::after{opacity:.08}.btn:active::after{opacity:.12}
+.btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.btn:disabled{opacity:.38;cursor:default}.btn:disabled::after{display:none}
+/* queue pipeline */
+.pipe{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.stage{border-radius:var(--r-m);padding:12px;background:var(--sc-high);position:relative}
+.stage .n{font:500 32px/40px system-ui,sans-serif;font-variant-numeric:tabular-nums;display:block}
+.stage .l{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--on-surface-var)}
+.stage .l svg{width:16px;height:16px;flex:none;fill:currentColor}
+.stage.busy{background:var(--pc);color:var(--on-pc)}.stage.busy .l{color:inherit}
+.stage.retry.on{background:var(--warn-c);color:var(--on-warn-c)}.stage.retry.on .l{color:inherit}
+.stage.dlq.on{background:var(--err-c);color:var(--on-err-c)}.stage.dlq.on .l{color:inherit}
+.flow{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--outline-var);margin:12px 0 4px}
+.flow i{display:block;height:100%;transition:flex-grow .3s}
+.flow .w{background:var(--outline)}.flow .a{background:var(--primary)}.flow .r{background:var(--warn)}.flow .d{background:var(--err)}
+/* workers */
+.workers{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.worker{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;font-size:12px}
+.worker b{font-weight:500;font-size:14px}.meter{grid-column:1/-1;height:4px;border-radius:2px;background:var(--outline-var);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--primary);transition:width .3s}
+/* table + chips */
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+th{font-weight:500;color:var(--on-surface-var);text-align:right;padding:8px;border-bottom:1px solid var(--outline-var);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--outline-var);text-align:right;vertical-align:middle}
+th:first-child,td:first-child{text-align:left}
+.chip{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:var(--r-s);font-size:12px;font-weight:500;margin-left:8px;background:var(--sc-high);color:var(--on-surface-var)}
+.chip.done{background:var(--ok-c);color:var(--on-ok-c)}.chip.cancelled{background:var(--err-c);color:var(--on-err-c)}.chip.running{background:var(--pc);color:var(--on-pc)}
+.prog{display:flex;align-items:center;gap:8px;min-width:150px}
+.bar{flex:1;height:8px;border-radius:4px;background:var(--outline-var);overflow:hidden;min-width:60px}.bar i{display:block;height:100%;background:var(--ok);transition:width .3s}
+.ok{color:var(--ok)}.bad{color:var(--err)}.warnc{color:var(--warn)}
+.empty{color:var(--on-surface-var);padding:16px 0;text-align:center}
+/* snackbar */
+#msg{position:fixed;left:50%;bottom:16px;transform:translate(-50%,calc(100% + 24px));background:var(--on-surface);color:var(--surface);padding:12px 16px;border-radius:var(--r-s);max-width:min(560px,calc(100% - 32px));transition:transform .2s}
+#msg.show{transform:translate(-50%,0)}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--on-surface-var);font-family:system-ui}
+.live::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok)}.live.off::before{background:var(--err)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+</style></head><body><main>
+<h1>Bulk Mailer <span class="live" id="live">connecting</span></h1>
 <div class="grid">
- <div class="card"><h2>Send limit</h2>
-  <label>emails per minute (all workers together)</label><input id="rate" type="number" min="1" max="1000000">
-  <button id="setrate">Apply</button>
-  <p class="tag">Applies to batches enqueued from now on. Batches already enqueued keep the limit they were created with.</p></div>
- <div class="card"><h2>New campaign</h2>
-  <label>recipients (max 1,000,000)</label><input id="total" type="number" value="5000">
-  <label>% bounce (5xx, straight to DLQ)</label><input id="bounce" type="number" value="2">
-  <label>% flaky (4xx twice, then ok = retries)</label><input id="flaky" type="number" value="5">
-  <label>% dead (4xx always = DLQ after retries)</label><input id="dead" type="number" value="1">
-  <button id="go">Start</button><span class="tag" id="gomsg"></span></div>
- <div class="card"><h2>Queues &amp; workers</h2><div id="q"></div><div id="workers" class="tag"></div>
-  <button class="sec" id="requeue">Requeue DLQ (up to 1000)</button></div>
- <div class="card wide"><h2>Campaigns</h2>
-  <table><thead><tr><th>id</th><th>progress</th><th>sent</th><th>bounced</th><th>dead</th><th>retried</th><th>limit used</th><th>sent/min</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
- <div class="card wide"><h2>Dead letters (latest 20)</h2><div id="dlq" class="tag"></div></div>
+ <section class="card wide" aria-labelledby="hq"><h2 id="hq">Queues &amp; workers</h2>
+  <ol class="pipe" id="q" aria-label="Batch queue stages"></ol>
+  <div class="flow" id="flow" role="img" aria-label="no batches"></div>
+  <ul class="workers" id="workers" aria-label="Workers"></ul>
+  <button class="btn out" id="requeue">Requeue DLQ (up to 1000)</button></section>
+ <section class="card" aria-labelledby="hs"><h2 id="hs">Send limit</h2>
+  <label class="field"><span>Emails per minute (all workers together)</span><input id="rate" type="number" min="1" max="1000000" inputmode="numeric"></label>
+  <button class="btn" id="setrate">Apply</button>
+  <p class="sup">Applies to batches enqueued from now on. Batches already enqueued keep the limit they were created with.</p></section>
+ <section class="card" aria-labelledby="hn"><h2 id="hn">New campaign</h2>
+  <label class="field"><span>Recipients (max 1,000,000)</span><input id="total" type="number" value="5000" min="1" max="1000000" inputmode="numeric"></label>
+  <label class="field"><span>% bounce (5xx, straight to DLQ)</span><input id="bounce" type="number" value="2" min="0" max="100" inputmode="numeric"></label>
+  <label class="field"><span>% flaky (4xx twice, then ok = retries)</span><input id="flaky" type="number" value="5" min="0" max="100" inputmode="numeric"></label>
+  <label class="field"><span>% dead (4xx always = DLQ after retries)</span><input id="dead" type="number" value="1" min="0" max="100" inputmode="numeric"></label>
+  <button class="btn" id="go">Start campaign</button></section>
+ <section class="card wide" aria-labelledby="hc"><h2 id="hc">Campaigns</h2>
+  <div class="scroll"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Progress</th><th scope="col">Sent</th><th scope="col">Bounced</th><th scope="col">Dead</th><th scope="col">Retried</th><th scope="col">Limit used</th><th scope="col">Sent/min</th><th scope="col"><span class="sr" style="position:absolute;left:-9999px">Actions</span></th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="empty" id="norows">No campaigns yet. Start one above.</div></section>
+ <section class="card wide" aria-labelledby="hd"><h2 id="hd">Dead letters (latest 20)</h2>
+  <div class="scroll"><table><thead><tr><th scope="col">Campaign</th><th scope="col">Reason</th><th scope="col">Recipient</th><th scope="col">Error</th></tr></thead><tbody id="dlq"></tbody></table></div>
+  <div class="empty" id="nodlq">Dead-letter queue is empty.</div></section>
 </div>
+<div id="msg" role="status" aria-live="polite"></div>
 <script>
 const $=(i)=>document.getElementById(i), api=async(m,u,b)=>{const r=await fetch(u,{method:m,body:b&&JSON.stringify(b)});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
-const flash=(t)=>{$('msg').textContent=t;setTimeout(()=>$('msg').textContent='',4000)};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let ft;const flash=(t)=>{const m=$('msg');m.textContent=t;m.classList.add('show');clearTimeout(ft);ft=setTimeout(()=>m.classList.remove('show'),4000)};
 const prev={};let rateSet=false;
-$('setrate').onclick=()=>api('PUT','/api/mail/config',{ratePerMin:+$('rate').value}).then(()=>flash('limit saved: next batches')).catch(e=>flash(e.message));
-$('go').onclick=()=>api('POST','/api/mail/campaigns',{total:+$('total').value,bouncePct:+$('bounce').value,flakyPct:+$('flaky').value,deadPct:+$('dead').value}).then(r=>flash('started '+r.id)).catch(e=>flash(e.message));
-$('requeue').onclick=()=>api('POST','/api/mail/dlq/requeue',{}).then(r=>flash('requeued '+r.requeued)).catch(e=>flash(e.message));
+// busy: disable a button while its request runs, so a double click cannot send twice
+const act=(id,fn)=>{$(id).onclick=async()=>{const b=$(id);b.disabled=true;try{flash(await fn())}catch(e){flash(e.message)}finally{b.disabled=false}}};
+act('setrate',()=>api('PUT','/api/mail/config',{ratePerMin:+$('rate').value}).then(()=>'Limit saved: applies to the next batches'));
+act('go',()=>api('POST','/api/mail/campaigns',{total:+$('total').value,bouncePct:+$('bounce').value,flakyPct:+$('flaky').value,deadPct:+$('dead').value}).then(r=>'Started campaign '+r.id));
+act('requeue',()=>api('POST','/api/mail/dlq/requeue',{}).then(r=>'Requeued '+r.requeued));
+$('rows').onclick=e=>{const b=e.target.closest('[data-cancel]');if(!b)return;b.disabled=true;api('POST','/api/mail/campaigns/'+encodeURIComponent(b.dataset.cancel)+'/cancel').then(()=>flash('Cancelled '+b.dataset.cancel)).catch(x=>{flash(x.message);b.disabled=false})};
 const n=(x)=>Number(x||0).toLocaleString();
+const ico={w:'<path d="M3 4h10v2H3zm0 3h10v2H3zm0 3h6v2H3z"/>',a:'<path d="M5 3l8 5-8 5z"/>',r:'<path d="M8 2a6 6 0 1 0 6 6h-2a4 4 0 1 1-1.2-2.8L9 7h5V2l-1.7 1.7A6 6 0 0 0 8 2z"/>',d:'<path d="M8 1L1 14h14zM7 6h2v4H7zm0 5h2v2H7z"/>'};
+const stage=(k,label,v,cls)=>`<li class="stage ${cls}"><span class="n">${n(v)}</span><span class="l"><svg viewBox="0 0 16 16" aria-hidden="true">${ico[k]}</svg>${label}</span></li>`;
 async function tick(){
  try{
   const s=await api('GET','/api/mail/state');
+  $('live').textContent='live';$('live').classList.remove('off');
   if(!rateSet){$('rate').value=s.ratePerMin;rateSet=true}
-  $('q').innerHTML=`batches waiting <b>${s.batches.waiting}</b> · active <b>${s.batches.active}</b> · retrying <b class="warn">${s.batches.delayed}</b> · DLQ <b class="bad">${s.dlq}</b>`;
-  $('workers').textContent='workers: '+(s.workers.map(w=>`${w.id} (sent ${n(w.sent)}, active ${w.active})`).join(' · ')||'none alive');
+  const b=s.batches,tot=b.waiting+b.active+b.delayed+s.dlq;
+  $('q').innerHTML=stage('w','Waiting',b.waiting,'')+stage('a','Active',b.active,b.active?'busy':'')+stage('r','Retrying',b.delayed,b.delayed?'retry on':'retry')+stage('d','DLQ',s.dlq,s.dlq?'dlq on':'dlq');
+  $('flow').innerHTML=tot?[['w',b.waiting],['a',b.active],['r',b.delayed],['d',s.dlq]].map(([c,v])=>v?`<i class="${c}" style="flex-grow:${v}"></i>`:'').join(''):'';
+  $('flow').setAttribute('aria-label',tot?`${b.waiting} waiting, ${b.active} active, ${b.delayed} retrying, ${s.dlq} in dead-letter queue`:'No batches in flight');
+  $('workers').innerHTML=s.workers.map(w=>{const pct=Math.min(100,(+w.active||0)*25);return `<li class="worker"><b>${esc(w.id)}</b><span>sent ${n(w.sent)} · ${n(w.active)} active</span><span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></li>`}).join('')||'<li class="empty">No workers alive. Start one to drain the queue.</li>';
   const now=Date.now();
+  $('norows').hidden=s.campaigns.length>0;
+  const fid=document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.cancel;
   $('rows').innerHTML=s.campaigns.map(c=>{
    const total=+c.total,done=+c.settled,p=prev[c.id],rate=p&&now>p.t?Math.round((+c.sent-p.sent)*60000/(now-p.t)):0;prev[c.id]={t:now,sent:+c.sent};
-   const st=c.status==='cancelled'?'cancelled':(done>=total?'done':'');
-   return `<tr><td>${c.id} ${st}</td><td><div class="bar"><i style="width:${total?done/total*100:0}%"></i></div>${n(done)}/${n(total)}</td><td class="ok">${n(c.sent)}</td><td class="bad">${n(c.bounced)}</td><td class="bad">${n(c.dead)}</td><td class="warn">${n(c.retried)}</td><td>${n(c.lastRate)}/min</td><td>${st?'':n(rate)}</td><td>${st?'':`<button class="sec" onclick="api('POST','/api/mail/campaigns/${c.id}/cancel')">cancel</button>`}</td></tr>`}).join('');
+   const st=c.status==='cancelled'?'cancelled':(done>=total?'done':''),pct=total?Math.round(done/total*100):0,id=esc(c.id);
+   return `<tr><td>${id}<span class="chip ${st||'running'}">${st||'running'}</span></td><td><div class="prog"><div class="bar" role="progressbar" aria-label="Campaign ${id}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>${n(done)}/${n(total)}</div></td><td class="ok">${n(c.sent)}</td><td class="bad">${n(c.bounced)}</td><td class="bad">${n(c.dead)}</td><td class="warnc">${n(c.retried)}</td><td>${n(c.lastRate)}/min</td><td>${st?'':n(rate)}</td><td>${st?'':`<button class="btn sm err" data-cancel="${id}" aria-label="Cancel campaign ${id}">Cancel</button>`}</td></tr>`}).join('');
+  if(fid){const el=[...document.querySelectorAll('[data-cancel]')].find(x=>x.dataset.cancel===fid);if(el)el.focus()}
   const d=await api('GET','/api/mail/dlq');
-  $('dlq').innerHTML=d.sample.map(x=>`${x.cid} · ${x.reason} · ${x.to} · ${x.error}`).join('<br>')||'empty';
- }catch(e){flash(e.message)}
+  $('nodlq').hidden=d.sample.length>0;
+  $('dlq').innerHTML=d.sample.map(x=>`<tr><td>${esc(x.cid)}</td><td><span class="chip ${x.reason==='bounced'?'cancelled':''}">${esc(x.reason)}</span></td><td style="text-align:left">${esc(x.to)}</td><td style="text-align:left">${esc(x.error)}</td></tr>`).join('');
+ }catch(e){$('live').textContent='offline';$('live').classList.add('off');flash(e.message)}
 }
 tick();setInterval(tick,1000);
-</script></body></html>
+</script></main></body></html>

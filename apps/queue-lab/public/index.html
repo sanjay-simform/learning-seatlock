@@ -2,36 +2,85 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Queue Lab</title>
 <style>
-:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--bd:#d9dce1;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700;--act:#0969da}
-@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--mut:#8b949e;--card:#161b22;--bd:#30363d;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--act:#58a6ff}}
-*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
-h1{font-size:18px;margin:0 0 12px}h2{font-size:13px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}
-.counts{display:flex;gap:8px;flex-wrap:wrap}.c{flex:1;min-width:70px;text-align:center}.c b{display:block;font-size:22px}
-.c span{font-size:11px;color:var(--mut)}
-label{display:block;margin:6px 0 2px;font-size:12px;color:var(--mut)}
-input{width:100%;padding:6px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg)}
-button{margin:8px 6px 0 0;padding:6px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--act);color:#fff;cursor:pointer}
-button.sec{background:var(--bg);color:var(--fg)}
-.inst{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--bd)}
-.me{font-weight:600;color:var(--act)}
+:root{color-scheme:light dark;
+--surface:#fbf8fd;--on-surface:#1b1b1f;--on-surface-var:#46464f;--outline:#777680;--outline-var:#c7c5d0;
+--sc:#efedf1;--sc-high:#e9e7ec;
+--primary:#4a52c0;--on-primary:#fff;--pc:#e0e0ff;--on-pc:#000a6b;
+--ok:#1b6c3a;--ok-c:#b5f1c0;--on-ok-c:#00210d;
+--warn:#7a5900;--warn-c:#ffdf9e;--on-warn-c:#261900;
+--err:#ba1a1a;--err-c:#ffdad6;--on-err-c:#410002;
+--r-s:8px;--r-m:12px;--r-l:16px;--r-xl:28px}
+@media(prefers-color-scheme:dark){:root{
+--surface:#131316;--on-surface:#e4e1e6;--on-surface-var:#c7c5d0;--outline:#918f9a;--outline-var:#46464f;
+--sc:#1f1f23;--sc-high:#2a2a2d;
+--primary:#bec2ff;--on-primary:#1a1f8f;--pc:#323aa6;--on-pc:#e0e0ff;
+--ok:#9ad5a6;--ok-c:#00531f;--on-ok-c:#b5f1c0;
+--warn:#f0c15b;--warn-c:#5b4300;--on-warn-c:#ffdf9e;
+--err:#ffb4ab;--err-c:#93000a;--on-err-c:#ffdad6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface);color:var(--on-surface);font:400 14px/20px system-ui,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:16px}
+h1{font:500 28px/36px system-ui,sans-serif;margin:0 0 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h2{font:500 16px/24px system-ui,sans-serif;margin:0 0 12px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.card{background:var(--sc);border-radius:var(--r-l);padding:16px;min-width:0}
+.wide{grid-column:1/-1}
+.sup{color:var(--on-surface-var);font-size:12px;line-height:16px;margin:8px 0 0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface);color:var(--on-surface);font:400 14px/20px system-ui,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:16px}
+h1{font:500 28px/36px system-ui,sans-serif;margin:0 0 16px}
+h2{font:500 16px/24px system-ui,sans-serif;margin:0 0 12px}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.card{background:var(--sc);border-radius:var(--r-l);padding:16px;min-width:0}
+.wide{grid-column:1/-1}
+.sup{color:var(--on-surface-var);font-size:12px;line-height:16px;margin:8px 0 0}
+/* fields: outlined */
+.field{display:block;margin:0 0 12px}
+.field span{display:block;font-size:12px;line-height:16px;color:var(--on-surface-var);margin-bottom:4px}
+input{width:100%;height:48px;padding:0 16px;border:1px solid var(--outline);border-radius:var(--r-s);background:transparent;color:var(--on-surface);font:inherit}
+input:hover{border-color:var(--on-surface)}
+input:focus-visible{outline:2px solid var(--primary);outline-offset:-1px;border-color:var(--primary)}
+/* buttons: filled / tonal / outlined, 40px, state layers */
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;height:40px;min-width:48px;padding:0 24px;margin:4px 8px 0 0;border:0;border-radius:20px;font:500 14px/20px system-ui,sans-serif;cursor:pointer;background:var(--primary);color:var(--on-primary);overflow:hidden}
+.btn.tonal{background:var(--pc);color:var(--on-pc)}
+.btn.out,.btn.sec{background:transparent;color:var(--primary);box-shadow:inset 0 0 0 1px var(--outline)}
+.btn.err{background:var(--err-c);color:var(--on-err-c)}
+.btn.sm{height:32px;padding:0 12px;margin:0;font-size:12px}
+.btn::after{content:"";position:absolute;inset:0;background:currentColor;opacity:0;transition:opacity .12s}
+.btn:hover::after{opacity:.08}.btn:active::after{opacity:.12}
+.btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.btn:disabled{opacity:.38;cursor:default}.btn:disabled::after{display:none}
+/* queue pipeline */
+.pipe{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.stage{border-radius:var(--r-m);padding:12px;background:var(--sc-high);position:relative}
+.stage .n{font:500 32px/40px system-ui,sans-serif;font-variant-numeric:tabular-nums;display:block}
+.stage .l{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--on-surface-var)}
+.stage .l svg{width:16px;height:16px;flex:none;fill:currentColor}
+.stage.busy{background:var(--pc);color:var(--on-pc)}.stage.busy .l{color:inherit}
+.stage.retry.on{background:var(--warn-c);color:var(--on-warn-c)}.stage.retry.on .l{color:inherit}
+.stage.dlq.on{background:var(--err-c);color:var(--on-err-c)}.stage.dlq.on .l{color:inherit}
+.flow{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--outline-var);margin:12px 0 4px}
+.flow i{display:block;height:100%;transition:flex-grow .3s}
+.flow .w{background:var(--outline)}.flow .a{background:var(--primary)}.flow .r{background:var(--warn)}.flow .d{background:var(--err)}
+.job{display:grid;grid-template-columns:56px 110px 1fr;gap:8px;padding:6px 0;align-items:center;font-size:12px;border-bottom:1px solid var(--outline-var)}
+.job .bar{display:block;width:100%}
+.s-completed{color:var(--ok)}.s-failed{color:var(--err)}.s-retrying,.s-stalled{color:var(--warn)}.s-active{color:var(--primary)}
+.inst{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--outline-var)}.me{font-weight:500;color:var(--primary)}
 #jobs{max-height:320px;overflow:auto;font-variant-numeric:tabular-nums}
-.job{display:grid;grid-template-columns:48px 80px 1fr;gap:6px;padding:2px 0;align-items:center;font-size:12px}
-.bar{height:6px;background:var(--bd);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--act)}
-.s-completed{color:var(--ok)}.s-failed{color:var(--bad)}.s-retrying,.s-stalled{color:var(--warn)}.s-active{color:var(--act)}
-#chat{max-height:200px;overflow:auto;font-size:12px;margin-bottom:6px}
-.feed{max-height:180px;overflow:auto;font-size:12px;margin-top:6px}.feed div{padding:2px 0}.msg{padding:2px 0}.tag{color:var(--mut)}
-</style></head><body>
+#chat{max-height:200px;overflow:auto;font-size:12px;margin-bottom:8px}
+.feed{max-height:180px;overflow:auto;font-size:12px;margin-top:8px}.feed div{padding:4px 0}.msg{padding:4px 0}.tag{color:var(--on-surface-var)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+</style></head><body><main>
 <h1>Queue Lab <span class="tag" id="me">connecting…</span></h1>
 <div class="grid">
- <div class="card" style="grid-column:1/-1"><h2>Queue (BullMQ)</h2><div class="counts" id="counts"></div></div>
+ <section class="card wide" aria-labelledby="hq"><h2 id="hq">Queue (BullMQ)</h2><ol class="pipe" id="counts" aria-label="Queue stages"></ol><div class="flow" id="flow" role="img" aria-label="no jobs"></div></section>
  <div class="card"><h2>Enqueue</h2>
   <label>jobs</label><input id="count" type="number" value="20" min="1" max="1000">
   <label>failure rate per attempt (0–1)</label><input id="fail" type="number" value="0.3" step="0.1" min="0" max="1">
   <label>duration ms</label><input id="dur" type="number" value="800">
   <label>delay ms</label><input id="delay" type="number" value="0">
-  <button id="go">Enqueue</button><button class="sec" id="clear">Clear queue</button>
+  <button class="btn" id="go">Enqueue</button><button class="btn out" id="clear">Clear queue</button>
   <div class="tag" id="msg"></div></div>
  <div class="card"><h2>Cluster (live heartbeats)</h2><div id="inst"></div>
   <p class="tag">Open another server's URL in a second tab; messages and queue stats stay in sync.</p></div>
@@ -42,13 +91,13 @@ button.sec{background:var(--bg);color:var(--fg)}
   <p class="tag">Workers XADD every outcome. Each server is a group consumer: an entry is handled by exactly ONE server (see "handled by"), then acked.</p>
   <div id="stream" class="feed"></div>
   <label>Replay history from id (0 = beginning)</label><input id="from" value="0">
-  <button class="sec" id="replay">Replay (XRANGE)</button><div id="replayout" class="feed"></div></div>
+  <button class="btn out" id="replay">Replay (XRANGE)</button><div id="replayout" class="feed"></div></div>
  <div class="card"><h2>SSE feed · resumable</h2>
   <div class="tag" id="sse">connecting…</div>
   <p class="tag">Plain HTTP push of the same stream; the SSE id is the stream entry id. Drop it, wait, resume: missed entries arrive, none twice.</p>
-  <button class="sec" id="drop">Drop connection</button><button id="resume" disabled>Resume from last id</button>
+  <button class="btn out" id="drop">Drop connection</button><button class="btn" id="resume" disabled>Resume from last id</button>
   <div id="ssefeed" class="feed"></div></div>
- <div class="card" style="grid-column:1/-1"><h2>Jobs (latest 40)</h2><div id="jobs"></div></div>
+ <div class="card wide"><h2>Jobs (latest 40)</h2><div id="jobs"></div></div>
 </div>
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -59,7 +108,11 @@ const socket=io({transports:['websocket']});
 socket.on('hello',h=>{me=h.instance;$('me').textContent='· connected to '+me});
 socket.on('disconnect',()=>$('me').textContent='· disconnected, retrying…');
 socket.on('stats',s=>{
-  $('counts').innerHTML=['waiting','delayed','active','completed','failed'].map(k=>`<div class="c"><b>${s.counts[k]??0}</b><span>${k}</span></div>`).join('');
+  const c=s.counts,g=k=>c[k]??0,tot=g('waiting')+g('active')+g('delayed')+g('failed');
+  const st=(k,l,v,cls)=>`<li class="stage ${cls}"><span class="n">${Number(v).toLocaleString()}</span><span class="l">${l}</span></li>`;
+  $('counts').innerHTML=st('w','Waiting',g('waiting'),'')+st('a','Active',g('active'),g('active')?'busy':'')+st('r','Retrying',g('delayed'),g('delayed')?'retry on':'retry')+st('c','Completed',g('completed'),'')+st('f','Failed',g('failed'),g('failed')?'dlq on':'dlq');
+  $('flow').innerHTML=tot?[['w','waiting'],['a','active'],['r','delayed'],['d','failed']].map(([x,k])=>g(k)?`<i class="${x}" style="flex-grow:${g(k)}"></i>`:'').join(''):'';
+  $('flow').setAttribute('aria-label',tot?`${g('waiting')} waiting, ${g('active')} active, ${g('delayed')} retrying, ${g('failed')} failed`:'No jobs in flight');
   $('inst').innerHTML=s.instances.map(i=>`<div class="inst"><span class="${i.id===me&&i.kind==='server'?'me':''}">${esc(i.kind)} ${esc(i.id)}${i.port?` <a href="http://${location.hostname}:${i.port}">:${i.port}</a>`:''}</span><span>${i.kind==='server'?i.clients+' clients':`active ${i.active}, done ${i.processed}`}</span></div>`).join('')||'none';
 });
 socket.on('job',j=>{
@@ -94,4 +147,4 @@ $('resume').onclick=openSse;openSse();
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})}).then(r=>r.json());
 $('go').onclick=async()=>{const r=await post('/api/jobs',{count:+$('count').value,failRate:+$('fail').value,durationMs:+$('dur').value,delayMs:+$('delay').value});$('msg').textContent=r.error||('enqueued '+r.enqueued)};
 $('clear').onclick=async()=>{await post('/api/clear');jobs.clear();render()};
-</script></body></html>
+</script></main></body></html>

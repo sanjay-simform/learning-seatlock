@@ -1,0 +1,32 @@
+{
+  "name": "@lab/stream-lab",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Standalone 1k events/s fleet-GPS pipeline on RabbitMQ with a live visualization UI. Unrelated to seatlock: imports none of its libs.",
+  "nx": {
+    "tags": ["type:app", "scope:lab"],
+    "targets": {
+      "serve": {
+        "continuous": true,
+        "executor": "nx:run-commands",
+        "options": {
+          "parallel": true,
+          "commands": [
+            "tsx src/main.ts ui",
+            "tsx src/main.ts aggregator",
+            "tsx src/main.ts anomaly",
+            "tsx src/main.ts sim"
+          ],
+          "cwd": "{projectRoot}"
+        }
+      },
+      "typecheck": {
+        "executor": "nx:run-commands",
+        "options": { "command": "tsc --noEmit -p tsconfig.json", "cwd": "{projectRoot}" }
+      }
+    }
+  },
+  "dependencies": {
+    "amqplib": "2.4.0"
+  }
+}

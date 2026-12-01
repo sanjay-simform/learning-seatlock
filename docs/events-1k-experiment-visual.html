@@ -1,0 +1,231 @@
+<!doctype html>
+<!--
+Topic: stream-lab, fleet GPS pipeline on RabbitMQ, 1k pings/s with live visualization UI. First cut (v1), prototype, new UI.
+Reflects: q1 fleet GPS (map of vehicles + zones), q2 standalone project, q3 exchange + one quorum queue per consumer (aggregator, anomaly, ui-feed),
+q4 Vite + TS + Canvas 2D page (SSE backend), q5 stateful per-vehicle: per-zone counts + speeding/stopped anomalies,
+q6 TypeScript everywhere, q7 rate slider 1k..5k+, burst, slow-consumer toggle, success = p99 < 500ms and flat depth,
+q8 250ms SSE snapshots with separate UI-feed lag metric, q9 name stream-lab.
+Assumed regions: none (all questions answered). All data is fake and animated in-page; no network.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stream-lab</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1c2230;--mute:#6b7385;--line:#dfe2e8;--ok:#1f8a4c;--warn:#c27a00;--bad:#c5302b;--acc:#2f5fd0;--accbg:#e8eefc}
+@media(prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1c2029;--ink:#e6e9f0;--mute:#8d96a8;--line:#2d3342;--ok:#4cc27f;--warn:#e0a030;--bad:#ef6a64;--acc:#7a9cf0;--accbg:#232c47}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card);flex-wrap:wrap}
+header h1{font-size:16px;margin:0}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+.pill.ok{color:var(--ok);border-color:var(--ok)}.pill.bad{color:var(--bad);border-color:var(--bad)}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;padding:12px 16px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px}
+.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:0 0 8px;display:flex;justify-content:space-between}
+canvas{display:block;width:100%}
+#map{aspect-ratio:3/2;background:var(--bg);border-radius:4px}
+.col{display:flex;flex-direction:column;gap:12px}
+.big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:16px;flex-wrap:wrap;align-items:baseline}
+.row small{color:var(--mute);display:block;font-size:12px}
+.ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+button{font:inherit;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
+button.on{background:var(--accbg);border-color:var(--acc);color:var(--acc)}
+input[type=range]{flex:1;min-width:120px}
+.q{margin:6px 0}.q .top{display:flex;justify-content:space-between;font-size:13px}
+.bar{height:8px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:3px}
+.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .2s}
+.meter{position:relative;height:10px;background:var(--bg);border-radius:5px;margin-top:6px}
+.meter i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--ok)}
+.meter b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+#alerts{list-style:none;margin:0;padding:0;max-height:200px;overflow:auto;font-size:13px}
+#alerts li{padding:4px 0;border-bottom:1px solid var(--line);display:flex;gap:8px}
+.tag{font-size:11px;padding:0 6px;border-radius:4px;color:#fff;align-self:center}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--mute);margin-top:6px;flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;background:var(--c)}
+.note{font-size:12px;color:var(--mute);margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>stream-lab</h1>
+  <span class="pill">fleet GPS &middot; RabbitMQ</span>
+  <span class="pill">vhost stream-lab</span>
+  <span class="pill" id="health">healthy</span>
+  <span style="margin-left:auto" class="pill">SSE snapshot every 250ms</span>
+</header>
+<main>
+  <section class="col">
+    <div class="card">
+      <h2><span>Fleet map &middot; <span id="vcount">1000</span> vehicles</span><span id="zsel">12 x 8 zones, count per zone</span></h2>
+      <canvas id="map" width="900" height="600"></canvas>
+      <div class="legend">
+        <span style="--c:#2f5fd0">moving</span><span style="--c:#c5302b">speeding</span><span style="--c:#c27a00">stopped too long</span>
+        <span>zone shade = ping density (last 1s)</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2><span>Anomaly alerts</span><span id="acount">0</span></h2>
+      <ul id="alerts"></ul>
+    </div>
+  </section>
+
+  <section class="col">
+    <div class="card">
+      <h2><span>Throughput</span><span>events/s</span></h2>
+      <div class="row">
+        <div><span class="big" id="rin">1000</span><small>pings in</small></div>
+        <div><span class="big" id="rproc">1000</span><small>processed (aggregator)</small></div>
+      </div>
+      <canvas id="spark" width="600" height="110" style="margin-top:8px"></canvas>
+      <div class="legend"><span style="--c:#2f5fd0">in</span><span style="--c:#1f8a4c">processed</span></div>
+      <div class="ctl">
+        <label for="rate">Rate</label>
+        <input id="rate" type="range" min="1000" max="8000" step="250" value="1000">
+        <b id="rateval">1,000/s</b>
+      </div>
+      <div class="ctl">
+        <button id="burst">Burst x5 for 5s</button>
+        <button id="slow">Slow consumer: off</button>
+        <span class="note" id="slowhint">anomaly consumer sleeps per message when on</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Queue depth</span><span>quorum queue per consumer</span></h2>
+      <div id="queues"></div>
+      <div class="note">exchange <code>pings</code> (consistent-hash by vehicle id) &rarr; 3 queues, publisher confirms on.</div>
+    </div>
+
+    <div class="card">
+      <h2><span>Latency</span><span>target p99 &lt; 500 ms</span></h2>
+      <div class="row">
+        <div><span class="big" id="p99">42</span> ms<small>end-to-end p99 (publish &rarr; aggregated)</small></div>
+        <div><span class="big" id="p50">18</span> ms<small>p50</small></div>
+      </div>
+      <div class="meter"><i id="p99bar" style="width:8%"></i><b style="left:50%"></b></div>
+      <div class="note">bar scale 0 to 1000 ms, marker = 500 ms target</div>
+      <hr style="border:0;border-top:1px solid var(--line);margin:10px 0">
+      <div class="row">
+        <div><span class="big" id="uilag">180</span> ms<small>UI feed lag (browser view age, up to 250ms by design)</small></div>
+      </div>
+      <div class="note">Separate from pipeline latency. Success: 1k/s for 10 min, p99 &lt; 500ms, depth flat.</div>
+      <div class="note" id="verdict"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const N=1000,GX=12,GY=8,CAP={agg:6500,ano:6500,ui:6500};
+const names=[['agg','aggregator'],['ano','anomaly'],['ui','ui-feed']];
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+// vehicles: x,y in 0..1
+const V=Array.from({length:N},(_,i)=>({x:Math.random(),y:Math.random(),a:Math.random()*6.28,s:.01+Math.random()*.02,k:0,t:0}));
+let rate=1000,burstUntil=0,slow=false;
+const depth={agg:0,ano:0,ui:0},cap={...CAP};
+const hist={in:[],proc:[]};let p99=42,p50=18,zones=new Array(GX*GY).fill(0);
+const alerts=[];
+$('queues').innerHTML=names.map(([k,n])=>`<div class="q"><div class="top"><span>q.${n}</span><b id="d_${k}">0</b></div><div class="bar"><i id="b_${k}"></i></div></div>`).join('');
+$('rate').oninput=e=>{rate=+e.target.value;$('rateval').textContent=rate.toLocaleString()+'/s'};
+$('burst').onclick=()=>{burstUntil=performance.now()+5000};
+$('slow').onclick=()=>{slow=!slow;$('slow').textContent='Slow consumer: '+(slow?'on':'off');$('slow').classList.toggle('on',slow)};
+function addAlert(type,id){
+  const t=new Date().toLocaleTimeString([], {hour12:false});
+  alerts.unshift({type,id,t});if(alerts.length>40)alerts.pop();
+  $('alerts').innerHTML=alerts.map(a=>`<li><span class="tag" style="background:${a.type=='speeding'?css('--bad'):css('--warn')}">${a.type}</span><span>vehicle v-${String(a.id).padStart(4,'0')}</span><span style="margin-left:auto;color:var(--mute)">${a.t}</span></li>`).join('');
+  $('acount').textContent=alerts.length+' recent';
+}
+let last=performance.now(),acc=0;
+function step(now){
+  const dt=Math.min(.1,(now-last)/1000);last=now;
+  const inRate=now<burstUntil?rate*5:rate;
+  cap.ano=slow?700:CAP.ano;
+  // queues: arrivals - service
+  let procAgg=0;
+  for(const [k] of names){
+    const arr=inRate*dt,svc=cap[k]*dt;
+    const before=depth[k];
+    depth[k]=Math.max(0,before+arr-svc);
+    const served=Math.min(before+arr,svc);
+    if(k==='agg')procAgg=served/dt;
+  }
+  acc+=dt;
+  // latency from worst queue wait (depth/cap) + base
+  const worst=Math.max(depth.agg/CAP.agg,depth.ano/cap.ano,depth.ui/CAP.ui)*1000;
+  const jitter=1+Math.random()*.1;
+  p50=Math.round((14+worst*.5)*jitter);p99=Math.round((38+worst)*jitter);
+  // vehicles move
+  for(const v of V){
+    if(v.t>0){v.t-=dt;if(v.t<=0)v.k=0}else if(v.k===0){const r=Math.random();if(r<.0004*dt*60){v.k=1;v.t=3+Math.random()*3;addAlert('speeding',V.indexOf(v))}else if(r>.99985){v.k=2;v.t=4+Math.random()*3;addAlert('stopped too long',V.indexOf(v))}}
+    const sp=v.k===2?0:v.s*(v.k===1?2.6:1);
+    if(Math.random()<.02)v.a+=(Math.random()-.5)*1.4;
+    v.x+=Math.cos(v.a)*sp*dt;v.y+=Math.sin(v.a)*sp*dt;
+    if(v.x<0||v.x>1){v.a=Math.PI-v.a;v.x=Math.min(1,Math.max(0,v.x))}
+    if(v.y<0||v.y>1){v.a=-v.a;v.y=Math.min(1,Math.max(0,v.y))}
+  }
+  draw();
+  if(acc>=.25){acc=0;tick(inRate,procAgg)}
+  requestAnimationFrame(step);
+}
+function tick(inRate,proc){
+  hist.in.push(inRate*(.97+Math.random()*.06));hist.proc.push(proc*(.97+Math.random()*.06));
+  if(hist.in.length>120){hist.in.shift();hist.proc.shift()}
+  $('rin').textContent=Math.round(inRate).toLocaleString();
+  $('rproc').textContent=Math.round(proc).toLocaleString();
+  for(const [k] of names){
+    const d=Math.round(depth[k]);$('d_'+k).textContent=d.toLocaleString();
+    const b=$('b_'+k);b.style.width=Math.min(100,d/200)+'%';
+    b.style.background=d>2000?css('--bad'):d>300?css('--warn'):css('--acc');
+  }
+  $('p99').textContent=p99;$('p50').textContent=p50;
+  const bar=$('p99bar');bar.style.width=Math.min(100,p99/10)+'%';bar.style.background=p99>500?css('--bad'):css('--ok');
+  $('uilag').textContent=Math.round(60+Math.random()*190);
+  const ok=p99<500&&depth.ano<300;
+  $('health').textContent=ok?'healthy':(p99>=500?'p99 over target':'backlog growing');
+  $('health').className='pill '+(ok?'ok':'bad');
+  $('verdict').textContent=ok?'Now: meets target.':'Now: target missed'+(slow?' (anomaly consumer is slow, its queue grows without bound).':' (offered rate above consumer capacity).');
+  // zone density
+  zones.fill(0);for(const v of V){zones[Math.min(GY-1,v.y*GY|0)*GX+Math.min(GX-1,v.x*GX|0)]++}
+  drawSpark();
+}
+const map=$('map'),mc=map.getContext('2d');
+function draw(){
+  const W=map.width,H=map.height,cw=W/GX,ch=H/GY;
+  mc.clearRect(0,0,W,H);
+  const mx=Math.max(...zones,1);
+  mc.font='12px system-ui';mc.textAlign='center';
+  for(let i=0;i<GX*GY;i++){
+    const x=(i%GX)*cw,y=(i/GX|0)*ch;
+    mc.fillStyle=`rgba(47,95,208,${(zones[i]/mx)*.28})`;mc.fillRect(x,y,cw,ch);
+    mc.fillStyle=css('--mute');mc.fillText(zones[i],x+cw/2,y+14);
+  }
+  mc.strokeStyle=css('--line');mc.lineWidth=1;mc.beginPath();
+  for(let i=0;i<=GX;i++){mc.moveTo(i*cw,0);mc.lineTo(i*cw,H)}
+  for(let j=0;j<=GY;j++){mc.moveTo(0,j*ch);mc.lineTo(W,j*ch)}
+  mc.stroke();
+  const col=['#2f5fd0','#c5302b','#c27a00'];
+  for(let k=0;k<3;k++){
+    mc.fillStyle=col[k];mc.beginPath();
+    for(const v of V)if(v.k===k){mc.moveTo(v.x*W+(k?4:2.5),v.y*H);mc.arc(v.x*W,v.y*H,k?4:2.5,0,6.283)}
+    mc.fill();
+  }
+}
+const sp=$('spark'),sc=sp.getContext('2d');
+function drawSpark(){
+  const W=sp.width,H=sp.height;sc.clearRect(0,0,W,H);
+  const mx=Math.max(1000,...hist.in,...hist.proc)*1.1;
+  sc.strokeStyle=css('--line');sc.strokeRect(.5,.5,W-1,H-1);
+  for(const [a,c] of [[hist.in,'#2f5fd0'],[hist.proc,'#1f8a4c']]){
+    sc.strokeStyle=c;sc.lineWidth=2;sc.beginPath();
+    a.forEach((v,i)=>{const x=i/119*W,y=H-v/mx*H;i?sc.lineTo(x,y):sc.moveTo(x,y)});sc.stroke();
+  }
+  sc.fillStyle=css('--mute');sc.font='11px system-ui';sc.textAlign='left';sc.fillText(Math.round(mx).toLocaleString()+'/s',4,12);
+}
+requestAnimationFrame(step);
+</script>
+</body>
+</html>

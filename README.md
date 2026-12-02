@@ -68,6 +68,15 @@ cd apps/telemetry && GOTOOLCHAIN=local go run ./cmd/telemetry   # ingest :3005, 
 `POST /v1/events` ingests events; `GET /api/sessions/:id/bot-score` (api-gateway) reads scores.
 Benchmark (Go vs Node ingest) and its caveats: `.claude/rules/roadmap.md`, Results log.
 
+## Standalone labs
+
+Unrelated to seatlock (import none of its libs, tag `scope:lab`, not on the roadmap); each has a single static UI, no build step.
+
+| Lab | Run | UI | What |
+|---|---|---|---|
+| `queue-lab` | `pnpm nx serve @lab/queue-lab` | :4001 / :4002 | BullMQ workers, Redis Streams, SSE, multi-instance Socket.io; bulk mailer with DLQ and rate limit. Needs Redis |
+| `stream-lab` | `pnpm nx serve @lab/stream-lab` | :4201 | ~1k pings/s fleet-GPS pipeline on RabbitMQ (sharded quorum queues, confirms), live map, p99 latency. Needs Compose `queues`. Design: `docs/events-1k-experiment-design.md`; stress results: `docs/stream-lab-test-results.md` |
+
 ## Architecture and decisions
 
 `CLAUDE.md` is the entry point. Details live in `.claude/rules/`:

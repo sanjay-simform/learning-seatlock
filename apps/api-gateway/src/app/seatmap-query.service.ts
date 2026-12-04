@@ -2,7 +2,11 @@
 // log directly. See .claude/rules/architecture.md's service boundary table.
 
 import { Injectable } from '@nestjs/common';
-import { createRedisClient, seatMapRedisKey, type Redis } from '@seatlock/messaging';
+import {
+  createRedisClient,
+  seatMapRedisKey,
+  type Redis,
+} from '@seatlock/messaging';
 import { publicSeatMap, type PublicSeat } from '@seatlock/seat-map-codec';
 
 @Injectable()
@@ -22,14 +26,23 @@ export class SeatmapQueryService {
     const ids: string[] = [];
     let cursor = '0';
     do {
-      const [next, keys] = await this.redis.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', 200);
+      const [next, keys] = await this.redis.scan(
+        cursor,
+        'MATCH',
+        `${prefix}*`,
+        'COUNT',
+        200,
+      );
       cursor = next;
       for (const k of keys) ids.push(k.slice(prefix.length));
     } while (cursor !== '0');
     const out: PerformanceSummary[] = [];
     for (const performanceId of ids.slice(0, limit).sort()) {
-      const seats = publicSeatMap(await this.redis.hgetall(seatMapRedisKey(performanceId)));
-      const count = (s: PublicSeat['status']) => seats.filter((x) => x.status === s).length;
+      const seats = publicSeatMap(
+        await this.redis.hgetall(seatMapRedisKey(performanceId)),
+      );
+      const count = (s: PublicSeat['status']) =>
+        seats.filter((x) => x.status === s).length;
       out.push({
         performanceId,
         total: seats.length,

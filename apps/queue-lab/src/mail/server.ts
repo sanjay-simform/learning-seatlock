@@ -112,7 +112,7 @@ export async function createMailServer(opts: { port: number }) {
         await redis.hdel(ck, 'finishedAt');
         await batchQ.add(
           'batch',
-          { cid, total: Number(total), to: items.map((d) => d.to), ratePerMin, subject: (await redis.hget(ck, 'subject')) ?? '' },
+          { cid, total: Number(total), to: items.map((d) => d.to), ratePerMin, subject: (await redis.hget(ck, 'subject')) ?? '', },
           {
             attempts: Number(attempts) || 5,
             backoff: { type: 'exponential', delay: 2000 },

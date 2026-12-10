@@ -1,15 +1,38 @@
 # seatlock
 
-Event-driven reserved-seat ticketing platform — a **learning project** for real-time and
-event-driven architecture. Kafka is the event store (single writer per partition), with CQRS read
-models, hand-rolled sagas, a waiting room, Socket.io fan-out, RabbitMQ work queues, and a Go
-telemetry pipeline. Nx monorepo: NestJS services, one Go service, Next.js frontend.
-Everything is self-hosted and open source; it runs on ~6GB RAM.
+A **learning project** that sells reserved seats for events: a live seat map, a real-time hold
+timer, an event-driven checkout saga and a waiting room.
+
+> Event-driven reserved-seat ticketing platform — a **learning project** for real-time and
+> event-driven architecture. Kafka is the event store (single writer per partition), with CQRS read
+> models, hand-rolled sagas, a waiting room, Socket.io fan-out, RabbitMQ work queues, and a Go
+> telemetry pipeline. Nx monorepo: NestJS services, one Go service, Next.js frontend.
+> Everything is self-hosted and open source; it runs on ~6GB RAM.
 
 ## Status
 
-Phases 1–8 of 9 built (thin slice, write hardening, projections, work queues, checkout saga,
-waiting room, telemetry, gate scanning). Next: Phase 9 (scale + chaos). Details: `.claude/rules/roadmap.md`.
+Phases 1–9 of 9 built. Details: `.claude/rules/roadmap.md`.
+
+## App workflow
+
+1. **Browse** `/` — event cards listing performances, refreshed every 5s; the
+   `local-`/`smoke-`/`perf-` e2e fixtures stay hidden behind a toggle.
+2. **Open a performance** — `/performances/[id]` shows the live seat map over Socket.io
+   (a snapshot, then deltas), with seats available, held, sold or cancelled.
+3. **Join the waiting room only if you need to** — the panel appears when a hold answers
+   `401` (`WAITING_ROOM_ENABLED=true`) or from the "Busy? Use the waiting room" link; you
+   watch your position, the host's admit tick passes you, and the pass holds a slot.
+4. **Pick up to 6 seats and Reserve** — the hold request returns `202`, so the page treats the
+   seats turning held as success and gives up after 8s; the countdown is client-side, and
+   "Choose different seats" never releases a hold (seats free at TTL).
+5. **Pay with a test card** — the mock PSP tokens cover approve, decline, flaky, slow,
+   timeout, lost, duplicate and refund-fail; paying takes you to `/orders/[orderId]`.
+6. **Follow the order** — `/orders/[orderId]` polls `GET /orders/:id` every 1.5s until a
+   final status and maps it to a three-step tracker: payment → seats confirmed → booked,
+   or a refund/failure outcome.
+7. **Operator view** — `/ops` looks up a session's bot score and cancels a performance
+   (mass refund); it is unauthenticated, like the API routes.
+8. Gate scanning exists in the backend (ticket credentials, gate sync) but has **no web UI** yet.
 
 ## Services
 
@@ -88,5 +111,6 @@ seat writes go through `seat-writer` only; no raw broker clients outside `libs/m
 
 ## Known gaps
 
-No auth on admin/telemetry endpoints, k6 load proofs not yet run, no checkout UI. Full list:
-`CLAUDE.md` § STATE.
+No auth on admin/telemetry endpoints, k6 load proofs not yet run, no price catalogue (the
+client-chosen `amountCents` is never checked), the waiting-room gate-on `401` path unverified in a
+browser. Full list: `CLAUDE.md` § STATE.

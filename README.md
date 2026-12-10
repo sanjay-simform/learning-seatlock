@@ -77,6 +77,13 @@ Unrelated to seatlock (import none of its libs, tag `scope:lab`, not on the road
 | `queue-lab` | `pnpm nx serve @lab/queue-lab` | :4001 / :4002 | BullMQ workers, Redis Streams, SSE, multi-instance Socket.io; bulk mailer with DLQ and rate limit. Needs Redis |
 | `stream-lab` | `pnpm nx serve @lab/stream-lab` | :4201 | ~1k pings/s fleet-GPS pipeline on RabbitMQ (sharded quorum queues, confirms), live map, p99 latency. Needs Compose `queues`. Design: `docs/events-1k-experiment-design.md`; stress results: `docs/stream-lab-test-results.md` |
 
+## stream-lab
+
+`stream-lab` is a standalone fleet-GPS pipeline, unrelated to seatlock (it imports none of its libs and is tagged `scope:lab`), that sustains ~1k pings/s on RabbitMQ with a sharded quorum-queue topology and publisher confirms.
+An aggregator keeps per-vehicle latest state with 1 s zone counts and p50/p99 latency, an anomaly role flags speeding and stopped vehicles, and one static UI at http://127.0.0.1:4201/ shows the live map with `rate`/`burst`/`slow` control.
+
+Run it with `pnpm nx serve @lab/stream-lab` (needs the Compose `queues` profile); design is in `docs/events-1k-experiment-design.md` and stress results in `docs/stream-lab-test-results.md`.
+
 ## Architecture and decisions
 
 `CLAUDE.md` is the entry point. Details live in `.claude/rules/`:

@@ -90,3 +90,4 @@ seat writes go through `seat-writer` only; no raw broker clients outside `libs/m
 
 No auth on admin/telemetry endpoints, k6 load proofs not yet run, no checkout UI. Full list:
 `CLAUDE.md` § STATE.
+Second run for push-refusal check
